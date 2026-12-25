@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id);
 const { FABRICS, DEFAULTS } = Stitch, { ST, COLOR } = DST;
 
 const HOOPS = [
+  { id: 'eoc07-s', name: 'Poolin EOC07, 5.5 × 5.5 in', w: 140, h: 140, spm: 860 },
+  { id: 'eoc07-m', name: 'Poolin EOC07, 7.9 × 7.9 in', w: 200, h: 200, spm: 860 },
+  { id: 'eoc07-l', name: 'Poolin EOC07, 7.9 × 15 in', w: 200, h: 380, spm: 860 },
   { id: 'eoc05-s', name: 'Poolin EOC05, 4 × 4 in', w: 100, h: 100, spm: 700 },
   { id: 'eoc05-l', name: 'Poolin EOC05, 4 × 9.25 in', w: 100, h: 235, spm: 700 },
   { id: 'eoc06-s', name: 'Poolin EOC06, 5.5 × 5.5 in', w: 140, h: 140, spm: 860 },
@@ -29,8 +32,9 @@ const SAMPLE = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="100
 const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 const threadName = h => { const l = Trace.rgb2lab(...Preview.rgb(h)); let b, bd = Infinity; for (const [n, x] of NAMES) { const q = Trace.rgb2lab(...Preview.rgb(x)), d = (l[0] - q[0]) ** 2 + (l[1] - q[1]) ** 2 + (l[2] - q[2]) ** 2; if (d < bd) { bd = d; b = n; } } return b; };
 
-let S = { w: 90, hoop: 'eoc05-s', fabric: 'woven', fabcol: '#f3f1ea', unit: 'mm', ncol: 0, bg: 'auto', order: null, layers: {}, shapes: [] };
-try { const p = JSON.parse(localStorage.getItem('fe-prefs') || '{}'); for (const k of ['hoop', 'fabric', 'fabcol', 'unit']) if (typeof p[k] === 'string') S[k] = p[k]; } catch {}
+let S = { w: 90, hoop: 'eoc07-s', fabric: 'woven', fabcol: '#f3f1ea', unit: 'mm', ncol: 0, bg: 'auto', order: null, layers: {}, shapes: [] };
+/* prefs without v were saved when the EOC05 hoop was the default, so their hoop is not a choice */
+try { const p = JSON.parse(localStorage.getItem('fe-prefs') || '{}'); for (const k of ['hoop', 'fabric', 'fabcol', 'unit']) if (typeof p[k] === 'string' && !(k === 'hoop' && !p.v)) S[k] = p[k]; } catch {}
 if (!FABRICS[S.fabric]) S.fabric = 'woven';
 let art = null, name = 'strawberry', fileLabel = 'Sample design: strawberry';
 let seg = null, grid = null, sh = null, P = null, segKey = '', gridKey = '';
@@ -52,7 +56,7 @@ function step(from, to) {
 let timer = 0;
 function refresh(wait) {
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
-  try { localStorage.setItem('fe-prefs', JSON.stringify({ hoop: S.hoop, fabric: S.fabric, fabcol: S.fabcol, unit: S.unit })); } catch {}
+  try { localStorage.setItem('fe-prefs', JSON.stringify({ v: 2, hoop: S.hoop, fabric: S.fabric, fabcol: S.fabcol, unit: S.unit })); } catch {}
   clearTimeout(timer);
   timer = setTimeout(() => { busy('Working out the stitches…'); setTimeout(() => { try { build(); busy(''); } catch (e) { console.error(e); busy('That picture could not be converted. Try fewer colours or a simpler picture.'); } }, 20); }, wait || 0);
 }

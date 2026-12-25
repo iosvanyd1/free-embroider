@@ -1,6 +1,6 @@
 # Free Embroider
 
-Turns PNG, JPG, WebP and SVG artwork into Tajima `.dst` files for embroidery machines such as the Poolin EOC05 and EOC06. It runs in a browser. There is nothing to install and pictures never leave the computer.
+Turns PNG, JPG, WebP and SVG artwork into Tajima `.dst` files for embroidery machines such as the Poolin EOC05, EOC06 and EOC07. It runs in a browser. There is nothing to install and pictures never leave the computer.
 
 ## Use
 
@@ -23,7 +23,7 @@ Sew a test on scrap fabric first.
 
 - PDF, AI and EPS are not read. Export them as SVG or PNG.
 - SVG files are drawn at high resolution and then traced, so overlapping paths are flattened.
-- The Poolin hoop sizes come from retailer listings. The files have been checked with software, not on a machine.
+- The EOC07 hoop sizes come from Poolin's site; the EOC05 and EOC06 sizes come from retailer listings. The files have been checked with software, not on a machine.
 
 ## Code
 
