@@ -46,24 +46,34 @@ const hoop = () => HOOPS.find(h => h.id === S.hoop) || HOOPS[0];
 /* ---------- history ---------- */
 function change(fn, tag) {
   if (!tag || tag !== lastTag) { past.push(JSON.stringify(S)); if (past.length > 60) past.shift(); }
-  lastTag = tag || ''; future = []; fn(); refresh(tag ? 160 : 0);
+  lastTag = tag || ''; future = []; openErr = ''; fn(); refresh(tag ? 160 : 0);
 }
 function step(from, to) {
   if (!from.length) return;
-  to.push(JSON.stringify(S)); S = JSON.parse(from.pop()); lastTag = ''; sel = null; refresh(0);
+  const { unit } = S; to.push(JSON.stringify(S)); S = { ...JSON.parse(from.pop()), unit }; lastTag = ''; sliding = false; sel = null; refresh(0);
 }
 
 /* ---------- pipeline ---------- */
-let timer = 0;
+let timer = 0, stale = true;      /* stale: P does not match S yet */
+let working = '', openErr = '', buildErr = '', sliding = false;
 function refresh(wait) {
+  stale = true;
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
   try { localStorage.setItem('fe-prefs', JSON.stringify({ v: 2, hoop: S.hoop, preset: S.preset, fabric: S.fabric, fabcol: S.fabcol, unit: S.unit })); } catch {}
   clearTimeout(timer);
-  timer = setTimeout(() => { busy('Working out the stitches…'); setTimeout(() => { try { build(); busy(''); } catch (e) { console.error(e); busy('That picture could not be converted. Try fewer colours or a simpler picture.'); } }, 20); }, wait || 0);
+  timer = setTimeout(() => { busy('Working out the stitches…'); timer = setTimeout(rebuild, 20); }, wait || 0);
 }
-function busy(t) { const b = $('busy'); b.textContent = ''; if (t) { const s = document.createElement('span'); s.textContent = t; b.append(s); } }
+function rebuild() {
+  clearTimeout(timer); stale = false; buildErr = '';
+  try { build(); } catch (e) { console.error(e); P = null; buildErr = 'That picture could not be converted. Try fewer colours or a simpler picture.'; panel(); draw(); }
+  busy('');
+}
+/* progress and problems share one line; a problem stays until it is dealt with */
+function busy(progress) {
+  working = progress; const t = working || openErr || buildErr;
+  const b = $('busy'); b.textContent = ''; if (t) { const s = document.createElement('span'); s.textContent = t; b.append(s); } }
 
-const settings = (label, i) => ({ ...Stitch.preset(PRESETS[S.preset] ? S.preset : 'balanced', S.fabric), angle: i % 2 ? 135 : 45, ...(S.layers[label] || {}).set });
+const settings = label => ({ ...Stitch.preset(PRESETS[S.preset] ? S.preset : 'balanced', S.fabric), angle: label % 2 ? 135 : 45, ...(S.layers[label] || {}).set });
 const edited = () => Object.values(S.layers).some(q => Object.keys(q.set || {}).length) || S.shapes.some(q => Object.keys(q.set).some(k => k !== 'off'));
 const colorOf = l => (S.layers[l] || {}).color || hex(seg.colors[l]);
 const isOn = l => { const q = S.layers[l] || {}; return q.on === undefined ? l !== seg.enclosed : q.on; };
@@ -79,17 +89,18 @@ function build() {
   const k2 = k1 + S.w;
   if (k2 !== gridKey) {
     grid = Trace.toGrid(seg, art.w, art.h, S.w);
-    if (!grid) { P = null; draw(); busy('Nothing to stitch. Set Background to "Stitch it" or open another picture.'); throw new Error('empty design'); }
+    if (!grid) { P = sh = null; gridKey = ''; stop(); buildErr = 'Nothing to stitch. ' + (seg.transparent ? 'Open another picture.' : 'Set Background to "Stitch it" or open another picture.'); panel(); draw(); return; }
     sh = Trace.shapes(grid, 0.6); gridKey = k2;
   }
   const area = {}; for (const s of sh.list) area[s.label] = (area[s.label] || 0) + s.n;
   const have = Object.keys(area).map(Number).sort((a, b) => area[b] - area[a]);
   const order = (S.order || []).filter(l => have.includes(l)); for (const l of have) if (!order.includes(l)) order.push(l);
   S.order = order;
+  if (sel && sel.x !== undefined && !shapeAt(sel.label, sel.x, sel.y)) sel = { label: sel.label };
   if (!sel || !order.includes(sel.label)) sel = { label: order.find(isOn) ?? order[0] };
   const special = new Map();
   for (const q of S.shapes) { const s = shapeAt(q.label, q.x, q.y); if (s) special.set(s.id, q.set); }
-  const layers = order.filter(isOn).map(l => ({ label: l, color: colorOf(l), set: settings(l, order.indexOf(l)) }));
+  const layers = order.filter(isOn).map(l => ({ label: l, color: colorOf(l), set: settings(l) }));
   const atEnd = !P || pos >= P.cmds.length;
   P = Stitch.plan(grid, sh, layers, s => special.get(s.id));
   P.colorAt = P.layerAt.map(q => ({ at: q.at, hex: colorOf(q.label), label: q.label }));
@@ -103,31 +114,42 @@ function build() {
 /* ---------- artwork in ---------- */
 let artN = 0;
 function setArt(img, w, h, label) {
-  const k = Math.min(1200 / Math.max(w, h), Math.max(1, 600 / Math.max(w, h))), c = document.createElement('canvas');
+  const k = Math.min(1, 1200 / Math.max(w, h)), c = document.createElement('canvas');
   c.width = Math.max(8, Math.round(w * k)); c.height = Math.max(8, Math.round(h * k));
   const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
   art = { data: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, canvas: c, key: ++artN };
   fileLabel = label; $('fname').textContent = label;
 }
 const load = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+const svgImage = e => load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(e)));
 async function loadSvg(text) {
   const d = new DOMParser().parseFromString(text, 'image/svg+xml'), e = d.documentElement;
-  if (e.nodeName.toLowerCase() !== 'svg') throw new Error('not svg');
-  const vb = (e.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number), W = e.getAttribute('width') || '', H = e.getAttribute('height') || '';
-  let w = vb.length === 4 ? vb[2] : parseFloat(W), h = vb.length === 4 ? vb[3] : parseFloat(H);
-  if (!(w > 0 && h > 0)) { w = 300; h = 300; }
-  if (vb.length !== 4) e.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  if (e.localName !== 'svg') throw new Error('not svg');
+  const vb = (e.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number), boxed = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
+  const PX = { '': 1, px: 1, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, pt: 96 / 72, pc: 16 };
+  const units = a => { const m = /^\s*([\d.]+(?:e[+-]?\d+)?)\s*([a-z]*)\s*$/i.exec(e.getAttribute(a) || ''); return m && PX[m[2].toLowerCase()] ? m[1] * PX[m[2].toLowerCase()] : 0; };
+  let w = boxed ? vb[2] : units('width'), h = boxed ? vb[3] : units('height');
+  if (!boxed && !(w > 0 && h > 0)) { /* no usable size: draw a wide area once and see where the art is */
+    const n = 1000, area = 4000, c = document.createElement('canvas'); c.width = c.height = n;
+    e.setAttribute('viewBox', `0 0 ${area} ${area}`); e.setAttribute('width', n); e.setAttribute('height', n);
+    const g = c.getContext('2d'); g.drawImage(await svgImage(e), 0, 0);
+    const d = g.getImageData(0, 0, n, n).data; let x0 = n, y0 = n, x1 = -1, y1 = -1;
+    for (let i = 0; i < n * n; i++) if (d[i * 4 + 3] > 8) { const x = i % n, y = (i - x) / n; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) throw new Error('empty svg');
+    const q = area / n; w = (x1 - x0 + 3) * q; h = (y1 - y0 + 3) * q; e.setAttribute('viewBox', `${(x0 - 1) * q} ${(y0 - 1) * q} ${w} ${h}`);
+  } else if (!boxed) e.setAttribute('viewBox', `0 0 ${w} ${h}`);
   const k = 1200 / Math.max(w, h); e.setAttribute('width', w * k); e.setAttribute('height', h * k);
-  const img = await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(e)));
-  return [img, w * k, h * k];
+  return [await svgImage(e), w * k, h * k];
 }
+let opening = 0; /* only the newest open may finish */
 async function openFile(f) {
   if (!f) return;
-  busy('Opening the picture…');
+  const me = ++opening, late = () => me !== opening;
+  openErr = ''; busy('Opening the picture…');
   try {
-    if (/svg/.test(f.type) || /\.svg$/i.test(f.name)) { const [i, w, h] = await loadSvg(await f.text()); setArt(i, w, h, f.name); }
-    else { const u = URL.createObjectURL(f), i = await load(u); setArt(i, i.naturalWidth, i.naturalHeight, f.name); URL.revokeObjectURL(u); }
-  } catch { busy(`${f.name} could not be opened. Use a PNG, JPG, WebP or SVG file.`); return; }
+    if (/svg/.test(f.type) || /\.svg$/i.test(f.name)) { const [i, w, h] = await loadSvg(await f.text()); if (late()) return; setArt(i, w, h, f.name); }
+    else { const u = URL.createObjectURL(f), i = await load(u).finally(() => URL.revokeObjectURL(u)); if (late()) return; setArt(i, i.naturalWidth, i.naturalHeight, f.name); }
+  } catch { if (!late()) { openErr = `${f.name} could not be opened. Use a PNG, JPG, WebP or SVG file.`; busy(''); } return; }
   name = f.name.replace(/\.[^.]+$/, ''); past = []; future = []; sel = null;
   S = { ...S, order: null, layers: {}, shapes: [], ncol: 0, bg: 'auto' };
   fitHoop(); pos = Infinity; view.fit = true; refresh(0);
@@ -135,10 +157,9 @@ async function openFile(f) {
 function ratio() { /* height / width of the design without its background */
   const s = Trace.segment(art.data, art.w, art.h, { colors: S.ncol, background: S.bg });
   seg = s; segKey = [art.key, S.ncol, S.bg].join(); gridKey = '';
-  let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; for (let y = 0; y < art.h; y++) for (let x = 0; x < art.w; x++) if (s.lab[y * art.w + x] !== Trace.BG) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  return x1 < 0 ? 1 : (y1 - y0 + 1) / (x1 - x0 + 1);
+  const b = Trace.box(s.lab, art.w, art.h); return b ? b.h / b.w : 1;
 }
-function fitHoop() { const h = hoop(), r = ratio(); S.w = Math.max(5, Math.floor(Math.min(h.w - 6, (h.h - 6) / r))); }
+function fitHoop() { const h = hoop(), r = ratio(); const w = Math.min(h.w - 6, (h.h - 6) / r); S.w = Math.max(1, w < 20 ? Math.floor(w * 10) / 10 : Math.floor(w)); }
 
 /* ---------- drawing ---------- */
 const cv = $('view'), ctx = cv.getContext('2d'), buf = { c: document.createElement('canvas'), key: '', n: 0 };
@@ -150,9 +171,9 @@ function fitView() {
   view.s = Math.max(0.05, Math.min((W - 2 * m) / (h.w * 10 + 120), (H - top - m) / (h.h * 10 + 120)));
   view.x = W / 2; view.y = top + (H - top - m) / 2;
 }
-let queued = false;
-function draw(moving) {
-  if (moving) { clearTimeout(settle); settle = setTimeout(() => draw(), 140); buf.hold = true; } else buf.hold = false;
+let queued = false, typing = '';
+function draw(moving, tick) {
+  if (tick && buf.hold) { /* zooming while it plays: keep the quick path */ } else if (moving) { clearTimeout(settle); settle = setTimeout(() => { buf.hold = false; draw(); }, 140); buf.hold = true; } else buf.hold = false;
   if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); }
 }
 function paint() {
@@ -209,7 +230,7 @@ function play() {
   if (mode === 'heat' || mode === 'art') setMode('real');
   if (pos >= P.cmds.length) pos = 0;
   $('play').textContent = 'Pause'; let t0 = performance.now(), acc = pos;
-  const tick = t => { acc += (t - t0) / 60000 * +$('speed').value; t0 = t; pos = Math.min(P.cmds.length, Math.floor(acc)); draw(); if (pos >= P.cmds.length) stop(); else playing = requestAnimationFrame(tick); };
+  const tick = t => { acc += (t - t0) / 60000 * +$('speed').value; t0 = t; pos = Math.min(P.cmds.length, Math.floor(acc)); draw(false, true); if (pos >= P.cmds.length) stop(); else playing = requestAnimationFrame(tick); };
   playing = requestAnimationFrame(tick);
 }
 function hopColor(dir) {
@@ -234,30 +255,39 @@ function edit(k, v, tag) {
 function panel() {
   $('preset').value = S.preset; $('presetNote').textContent = PRESETS[S.preset].note + (edited() ? ' Some colours or shapes have their own settings.' : '');
   $('fabric').value = S.fabric; $('fabcol').value = S.fabcol; $('hoop').value = S.hoop; $('unit').value = S.unit; $('ncol').value = S.ncol; $('bg').value = S.bg;
-  for (const i of ['width', 'height']) { $(i).step = S.unit === 'in' ? 0.05 : 1; $(i).min = S.unit === 'in' ? 0.2 : 5; }
-  if (document.activeElement !== $('width')) $('width').value = show(grid.widthMm);
-  if (document.activeElement !== $('height')) $('height').value = show(grid.heightMm);
+  $('bg').disabled = !!(seg && seg.transparent); $('bg').title = $('bg').disabled ? 'This picture already has a transparent background' : '';
+  syncSave();
+  if (!P) { /* nothing to show: no design, or it failed */
+    for (const i of ['layers', 'types', 'opts', 'facts', 'bands']) $(i).replaceChildren();
+    $('scope').textContent = 'Stitch settings'; $('scopeNote').textContent = ''; $('count').textContent = ''; $('scrub').max = $('scrub').value = 0;
+    for (const i of ['omit', 'whole', 'reset', 'prevs', 'nexts']) $(i).hidden = true;
+    $('checks').replaceChildren(el('li', { className: 'bad' }, buildErr || 'Nothing to stitch.')); return;
+  }
+  for (const i of ['reset', 'prevs', 'nexts']) $(i).hidden = false;
+  for (const i of ['width', 'height']) { $(i).step = S.unit === 'in' ? 0.05 : 1; $(i).min = S.unit === 'in' ? 0.05 : 1; }
+  if (typing !== 'width') $('width').value = show(grid.widthMm);
+  if (typing !== 'height') $('height').value = show(grid.heightMm);
   $('backing').textContent = `Use ${FABRICS[S.fabric].backing}.`;
 
   const keep = document.activeElement && document.activeElement.id;
   $('layers').replaceChildren(...S.order.map((l, i) => {
-    const on = isOn(l), c = colorOf(l), nm = l === seg.enclosed && !(S.layers[l] || {}).color ? 'Enclosed background' : threadName(c), set = settings(l, i);
+    const on = isOn(l), c = colorOf(l), nm = l === seg.enclosed && !(S.layers[l] || {}).color ? 'Enclosed background' : threadName(c), set = settings(l);
     const move = d => change(() => { const o = S.order; [o[i], o[i + d]] = [o[i + d], o[i]]; });
     return el('li', { className: (sel.label === l ? 'on ' : '') + (on ? '' : 'off') },
       el('input', { type: 'color', id: 'c' + l, value: c, 'aria-label': `Thread colour ${i + 1}`, onchange: e => change(() => { S.layers[l] = { ...S.layers[l], color: e.target.value }; }) }),
-      el('button', { className: 'pick', id: 'p' + l, onclick: () => { sel = { label: l }; panel(); draw(); } }, nm, el('small', {}, on ? `${TYPES.find(t => t[0] === set.type)[1]}, ${(P.per[l] || 0).toLocaleString()} stitches` : 'Not stitched')),
+      el('button', { className: 'pick', id: 'p' + l, 'aria-pressed': sel.label === l, onclick: () => { sel = { label: l }; panel(); draw(); } }, nm, el('small', {}, on ? `${TYPES.find(t => t[0] === set.type)[1]}, ${(P.per[l] || 0).toLocaleString()} stitches` : 'Not stitched')),
       el('input', { type: 'checkbox', id: 'k' + l, checked: on, title: 'Stitch this colour', 'aria-label': `Stitch ${nm}`, onchange: e => change(() => { S.layers[l] = { ...S.layers[l], on: e.target.checked }; }) }),
       el('button', { className: 'mv', id: 'u' + l, disabled: !i, title: 'Sew earlier', 'aria-label': `Sew ${nm} earlier`, onclick: () => move(-1) }, '↑'),
       el('button', { className: 'mv', id: 'd' + l, disabled: i === S.order.length - 1, title: 'Sew later', 'aria-label': `Sew ${nm} later`, onclick: () => move(1) }, '↓'));
   }));
 
-  const one = sel.x !== undefined && shapeAt(sel.label, sel.x, sel.y), q = one && shapeSet(), set = { ...settings(sel.label, S.order.indexOf(sel.label)), ...(q ? q.set : {}) };
+  const one = sel.x !== undefined && shapeAt(sel.label, sel.x, sel.y), q = one && shapeSet(), set = { ...settings(sel.label), ...(q ? q.set : {}) };
   const made = one && P.objects.find(o => o.id === one.id), nm = threadName(colorOf(sel.label)), t = TYPES.find(x => x[0] === set.type);
   $('scope').textContent = one ? `Stitches: one ${nm.toLowerCase()} shape` : `Stitches: all ${nm.toLowerCase()}`;
   $('scopeNote').textContent = (one ? '' : 'Click a shape in the preview to change just that one. ') + t[3];
   $('types').replaceChildren(...TYPES.map(([id, n, svg]) => { const b = el('button', { id: 't-' + id, 'aria-pressed': set.type === id, onclick: () => edit('type', id) }); b.innerHTML = `<svg viewBox="0 0 44 28" aria-hidden="true">${svg}</svg>`; b.append(n); return b; }));
   const eff = made ? made.type : set.type, has = (...a) => set.type === 'auto' && !made || a.includes(eff), rows = [];
-  const slide = (k, n, a, b, st, f) => rows.push(el('label', {}, el('span', { className: 'val' }, n, el('b', {}, f(set[k]))), el('input', { type: 'range', id: 'o-' + k, min: a, max: b, step: st, value: set[k], oninput: e => { e.target.previousSibling.lastChild.textContent = f(+e.target.value); edit(k, +e.target.value, k); } })));
+  const slide = (k, n, a, b, st, f) => rows.push(el('label', {}, el('span', { className: 'val' }, n, el('b', {}, f(set[k]))), el('input', { type: 'range', id: 'o-' + k, min: a, max: b, step: st, value: set[k], oninput: e => { e.target.previousSibling.lastChild.textContent = f(+e.target.value); sliding = true; edit(k, +e.target.value, k); }, onchange: () => { lastTag = ''; } })));
   const pick = (k, n, list) => { const s = el('select', { id: 'o-' + k, onchange: e => edit(k, isNaN(+e.target.value) ? e.target.value : +e.target.value) }, ...list.map(([v, x]) => el('option', { value: v }, x))); s.value = set[k]; rows.push(el('label', {}, n, s)); };
   if (!set.passes) set.passes = eff === 'run' ? 1 : 3;
   slide('grow', 'Line thickness', -0.5, 1.5, 0.05, v => v ? `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)} mm per side` : 'As drawn');
@@ -272,10 +302,11 @@ function panel() {
   if (has('fill', 'border', 'satin', 'outline')) slide('pull', 'Pull compensation', 0, 0.8, 0.05, v => v.toFixed(2) + ' mm');
   if (has('fill', 'border', 'satin', 'contour')) pick('underlay', 'Underlay', [[0, 'None'], [1, 'Light'], [2, 'Medium, with edge run'], [3, 'Heavy, for stretchy or fluffy fabric']]);
   /* keep a slider alive while it is being dragged */
-  if (!(document.activeElement && document.activeElement.type === 'range' && $('opts').contains(document.activeElement))) $('opts').replaceChildren(...rows);
+  if (!(sliding && document.activeElement && document.activeElement.type === 'range' && $('opts').contains(document.activeElement))) $('opts').replaceChildren(...rows);
+  sliding = false;
   $('omit').hidden = $('whole').hidden = !one; $('omit').textContent = set.off ? 'Stitch this shape' : 'Leave out this shape';
   $('reset').disabled = one ? !q : !Object.keys((S.layers[sel.label] || {}).set || {}).length;
-  if (keep && $(keep) && document.activeElement !== $(keep)) $(keep).focus({ preventScroll: true });
+  if (keep && $(keep) && document.activeElement !== $(keep)) { let k = $(keep); if (k.disabled && /^[ud]\d/.test(keep)) k = $((keep[0] === 'u' ? 'd' : 'u') + keep.slice(1)); k.focus({ preventScroll: true }); }
 
   const s = P.stats, h = hoop(), min = s.stitches / (h.spm * 0.7) + Math.max(0, s.colors - 1) * 1.5 + s.trims * 0.1;
   $('facts').replaceChildren(...[['Sewn size', `${show(s.width)} × ${show(s.height)} ${S.unit}`], ['Stitches', s.stitches.toLocaleString()], ['Time, about', min < 60 ? `${Math.max(1, Math.round(min))} min` : `${Math.floor(min / 60)} h ${Math.round(min % 60)} min`], ['Threads', s.colors], ['Trims', s.trims], ['Top thread', `${s.threadM.toFixed(1)} m`]].map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, String(b)))));
@@ -284,8 +315,10 @@ function panel() {
   say(!s.stitches, '', 'Nothing is switched on to stitch.');
   say(over, `Fits the ${size(h.w)} × ${size(h.h)} hoop.`, `Larger than the ${size(h.w)} × ${size(h.h)} hoop. Press Fit to hoop.`);
   say(s.dense > 16, 'Density is safe for the needle.', `Up to ${s.dense} needle holes in one square mm. Set Coverage to Standard, raise the row spacing or use lighter underlay; see the Density view.`);
+  if (s.dense <= 16 && s.hot) say(true, null, `${s.hot} small ${s.hot === 1 ? 'spot is' : 'spots are'} dense (up to ${s.peak} needle holes in one square mm), usually where strokes meet. Shown red in the Density view.`);
   const thin = P.objects.filter(o => o.width < 0.8).length;
   say(thin, 'No details too thin to sew.', `${thin} ${thin === 1 ? 'detail is' : 'details are'} under 0.8 mm wide and may look rough. Make the design larger or remove them.`);
+  if (Math.max(art.w, art.h) < 250) say(true, null, `This picture is only ${art.w} × ${art.h} pixels, so small details and lettering will look rough. Use a larger one if you have it.`);
   if (P.objects.length > 350) say(true, null, `${P.objects.length} separate shapes. This looks like a photo or shaded picture; try fewer colours.`);
   if (s.colors > 8) say(true, null, `${s.colors} threads means ${s.colors - 1} thread changes by hand on a single-needle machine.`);
   if (S.order.includes(seg.enclosed) && !isOn(seg.enclosed)) say(true, null, 'Background colour inside the design is left as bare fabric. Tick "Enclosed background" to stitch it.');
@@ -293,7 +326,7 @@ function panel() {
 
   const tot = P.cmds.length || 1; $('scrub').max = P.cmds.length;
   $('bands').replaceChildren(...P.colorAt.map((c, i) => { const b = el('div'); b.style.background = c.hex; b.style.width = ((i + 1 < P.colorAt.length ? P.colorAt[i + 1].at : tot) - c.at) / tot * 100 + '%'; return b; }));
-  $('save').disabled = !s.stitches;
+  syncSave();
 }
 
 /* ---------- save ---------- */
@@ -309,13 +342,22 @@ async function picture() {
   Preview.stitches(g, P.cmds, 0, P.cmds.length, P.colorAt, { s: k, x: 30 - s.box[0] * k, y: 30 - s.box[1] * k }, { mode: 'real' });
   return new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
 }
-let hosted = null; /* set when claude.ai provides its own way to save files */
+/* where files go: 'local' is a normal download; on claude.ai it is 'wait' until the page is told, then an object or 'none' */
+let host = window.claude?.use ? 'wait' : 'local', saving = false;
+function syncSave() {
+  $('save').disabled = saving || host === 'wait' || host === 'none' || !P || !P.stats.stitches;
+  $('save').textContent = host === 'local' ? 'Download DST' : saving ? 'Saving…' : host === 'wait' ? 'Preparing download…' : host === 'none' ? 'Saving not available here' : 'Download ZIP with DST';
+}
 async function save() {
-  if (!P || !P.stats.stitches) return;
+  if (saving) return;
+  if (stale) rebuild(); /* a change made a moment ago must be in the file */
+  if (host === 'wait' || host === 'none' || !P || !P.stats.stitches) return;
   const base = name.normalize('NFD').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'design', dst = DST.write(P.cmds, base);
-  if (!hosted) { const a = el('a', { href: URL.createObjectURL(new Blob([dst], { type: 'application/octet-stream' })), download: base + '.dst' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
-  try { await hosted.save({ filename: base + '-embroidery.zip', data: DST.zip([{ name: base + '.dst', data: dst }, { name: base + '-threads.txt', data: threadList() }, { name: base + '-preview.png', data: await picture() }]) }); busy(''); }
-  catch (e) { if (e.code !== 'declined') busy('The file could not be saved here. Open this page in a computer browser and try again.'); }
+  if (host === 'local') { const a = el('a', { href: URL.createObjectURL(new Blob([dst], { type: 'application/octet-stream' })), download: base + '.dst' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
+  saving = true; openErr = ''; busy(''); syncSave();
+  try { await host.save({ filename: base + '-embroidery.zip', data: DST.zip([{ name: base + '.dst', data: dst }, { name: base + '-threads.txt', data: threadList() }, { name: base + '-preview.png', data: await picture() }]) }); }
+  catch (e) { if (e?.code !== 'declined') { openErr = 'The file could not be saved here. Open this page in a computer browser and try again.'; busy(''); } }
+  saving = false; syncSave();
 }
 
 /* ---------- wiring ---------- */
@@ -337,14 +379,29 @@ $('preset').onchange = e => change(() => {
 $('fabric').onchange = e => change(() => { S.fabric = e.target.value; });
 $('fabcol').onchange = e => change(() => { S.fabcol = e.target.value; });
 $('unit').onchange = e => { S.unit = e.target.value; refresh(0); };
-$('width').onchange = e => { const v = unit(+e.target.value); e.target.blur(); if (v >= 5 && v <= 400) change(() => { S.w = v; }); else panel(); };
-$('height').onchange = e => { const v = unit(+e.target.value); e.target.blur(); if (v >= 5 && v <= 400) change(() => { S.w = v * grid.widthMm / grid.heightMm; }); else panel(); };
+for (const i of ['width', 'height']) {
+  $(i).oninput = () => { typing = i; };
+  $(i).onchange = e => {
+    typing = ''; if (!grid) return;
+    const v = unit(+e.target.value), r = grid.heightMm / grid.widthMm, w = i === 'width' ? v : v / r;
+    if (w >= 1 && w * r >= 1 && Math.max(w, w * r) >= 5 && Math.max(w, w * r) <= 400) change(() => { S.w = w; });
+    else { openErr = `That would make the design ${size(w)} × ${size(w * r)}. The longer side can be ${size(5)} to ${size(400)}.`; busy(''); panel(); }
+  };
+}
 $('fit').onclick = () => change(fitHoop);
 const recolour = f => change(() => { f(); S.order = null; S.layers = {}; S.shapes = []; sel = null; });
 $('ncol').onchange = e => recolour(() => { S.ncol = +e.target.value; });
 $('bg').onchange = e => recolour(() => { S.bg = e.target.value; });
 $('reset').onclick = () => change(() => { if (sel.x === undefined) S.layers[sel.label].set = {}; else { const q = shapeSet(); S.shapes = S.shapes.filter(x => x !== q); } });
 $('omit').onclick = () => { const q = shapeSet(); edit('off', !(q && q.set.off)); };
+const nextShape = d => { /* the same choice a click makes, for keyboards */
+  if (!P) return;
+  const all = sh.list.filter(s => isOn(s.label)).sort((a, b) => S.order.indexOf(a.label) - S.order.indexOf(b.label) || a.id - b.id), now = sel.x !== undefined && shapeAt(sel.label, sel.x, sel.y);
+  if (!all.length) return;
+  const s = all[now ? (all.indexOf(now) + d + all.length) % all.length : d > 0 ? 0 : all.length - 1];
+  sel = { label: s.label, x: (s.seed % grid.W + 0.5) / grid.W, y: (Math.floor(s.seed / grid.W) + 0.5) / grid.H }; panel(); draw();
+};
+$('prevs').onclick = () => nextShape(-1); $('nexts').onclick = () => nextShape(1);
 $('whole').onclick = () => { sel = { label: sel.label }; panel(); draw(); };
 $('modes').onclick = e => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
 for (const i of ['showHoop', 'showJump', 'showNeedle']) $(i).onchange = () => draw();
@@ -382,19 +439,24 @@ addEventListener('drop', e => { e.preventDefault(); over = 0; $('drop').hidden =
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) openFile(f); });
 const sized = new ResizeObserver(() => draw()); sized.observe(cv);
 
+/* the font is a nicety: never let a slow network hold the app up */
+document.head.append(el('link', { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap' }));
+
 /* ---------- start ---------- */
 async function start(saved) {
   try {
-    if (saved && saved.art) { const i = await load(saved.art); setArt(i, i.naturalWidth, i.naturalHeight, saved.fileLabel); name = saved.name; S = { ...S, ...saved.S }; }
-    else { const [i, w, h] = await loadSvg(SAMPLE); setArt(i, w, h, fileLabel); fitHoop(); }
-  } catch (e) { console.error(e); }
+    if (saved && saved.art) { const i = await load(saved.art); if (opening) return; setArt(i, i.naturalWidth, i.naturalHeight, saved.fileLabel); name = saved.name; S = { ...S, ...saved.S }; }
+    else throw null;
+  } catch { /* first visit, or a saved picture that no longer opens */
+    const [i, w, h] = await loadSvg(SAMPLE); if (opening) return;
+    setArt(i, w, h, 'Sample design: strawberry'); name = 'strawberry'; fitHoop();
+  }
   refresh(0);
 }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ S, name, fileLabel, art: art && art.canvas.toDataURL('image/png') }));
 if (hot?.ready) hot.ready(start); else start(hot?.data);
 if (window.claude?.use) {
-  $('save').textContent = 'Download ZIP with DST';
-  window.claude.use('downloads').then(d => { hosted = d; if (!d) { $('save').disabled = true; busy('Saving files is not available in this view.'); } });
+  window.claude.use('downloads').then(d => { host = d || 'none'; }, () => { host = 'none'; }).then(syncSave);
 }
 }

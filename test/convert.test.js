@@ -88,3 +88,75 @@ test('every preset sews legally on every fabric, and speed and quality differ as
   }
   for (const f of ['woven', 'towel']) assert.ok(n['sketch' + f] < n['fast' + f] && n['fast' + f] < n['balanced' + f] && n['balanced' + f] < n['quality' + f] && n['quality' + f] < n['cover' + f] * 1.2, JSON.stringify(n));
 });
+
+/* ---------- reading the artwork ---------- */
+const area = (c, l) => c.sh.list.filter(s => s.label === l).reduce((a, s) => a + s.n, 0) / c.grid.lab.filter(v => v !== 255).length;
+const label = (c, rgb) => c.seg.colors.findIndex(q => Math.hypot(...q.map((v, i) => v - rgb[i])) < 30);
+const used = c => new Set(c.sh.list.map(s => s.label)).size;
+const Y = [250, 200, 20];
+const logo = n => picture(n, n, (x, y) => { const r = Math.hypot(x - n / 2, y - n / 2) / n; return r > 0.4 ? W : r > 0.24 ? R : Math.abs(y / n - 0.5) < 0.05 && Math.abs(x / n - 0.5) < 0.17 ? B : Y; });
+
+test('small logos keep exactly their own colours', () => {
+  for (const n of [48, 100, 200, 400]) { const c = convert(logo(n), n, n, 60); assert.equal(used(c), 3, `${n} px: ${used(c)} colours`); for (const q of [R, Y, B]) assert.ok(label(c, q) >= 0, `${n} px lost ${q}`); }
+});
+test('JPEG-like noise adds no threads', () => {
+  const n = 300, px = logo(n); let s = 7;
+  for (let i = 0; i < px.length; i++) if (i % 4 < 3) { s = s * 16807 % 2147483647; px[i] += s % 9 - 4; }
+  assert.equal(used(convert(px, n, n, 60)), 3);
+});
+test('a small dot in its own colour is kept', () => {
+  const c = convert(picture(600, 600, (x, y) => Math.hypot(x - 360, y - 240) < 8 ? R : Math.hypot(x - 300, y - 300) < 250 ? B : W), 600, 600, 100);
+  assert.ok(label(c, R) >= 0 && area(c, label(c, R)) > 0.0005);
+});
+test('pale thin lettering on white is kept in its own colour', () => {
+  const G = [190, 190, 190], c = convert(picture(600, 400, (x, y) => y < 250 ? (x > 100 && x < 500 && y > 40 ? B : W) : y > 280 && y < 330 && x > 100 && x < 500 && x % 25 < 4 ? G : W), 600, 400, 100);
+  assert.equal(c.sh.list.filter(s => s.label === label(c, G)).length, 16);
+});
+test('a stray pixel does not change the size', () => {
+  const f = (x, y) => x > 200 && x < 300 && y > 220 && y < 270 ? R : W, a = picture(500, 500, f), b = a.slice(); b.set([60, 60, 60], (5 * 500 + 5) * 4);
+  const p = convert(a, 500, 500, 80), q = convert(b, 500, 500, 80);
+  assert.deepEqual([p.grid.W, p.grid.H], [q.grid.W, q.grid.H]); assert.ok(Math.abs(p.grid.W / p.grid.H - 2) < 0.05);
+});
+test('white inside the design is told apart from the background, or kept on request', () => {
+  const px = picture(300, 300, (x, y) => { const r = Math.hypot(x - 150, y - 150); return r < 40 || r > 120 ? W : B; });
+  const c = convert(px, 300, 300, 50); assert.equal(c.labels.length, 1); assert.equal(used(c), 2); assert.equal(c.seg.enclosed, label(c, W));
+  assert.equal(convert(px, 300, 300, 50, {}, { background: 'keep' }).labels.length, 2);
+});
+test('a chosen number of colours is respected and never eats into the background', () => {
+  const c = convert(logo(300), 300, 300, 60, {}, { colors: 2 }); assert.equal(c.labels.length, 2); assert.ok(c.grid.lab[0] === 255);
+});
+test('an icon with see-through rounded corners keeps its main colour', () => {
+  const c = convert(picture(300, 300, (x, y) => { const u = Math.max(0, Math.abs(x - 150) - 110), v = Math.max(0, Math.abs(y - 150) - 110); return Math.hypot(u, v) > 40 ? [0, 0, 0, 0] : Math.hypot(x - 150, y - 150) < 60 ? [...Y, 255] : [...B, 255]; }), 300, 300, 60);
+  assert.equal(c.labels.length, 2); assert.ok(area(c, label(c, B)) > 0.6);
+});
+test('one-pixel line art still gives a design', () => assert.ok(convert(picture(500, 500, (x, y) => Math.abs(Math.hypot(x - 250, y - 250) - 200) < 0.6 ? K : W), 500, 500, 100).plan.stats.stitches > 100));
+
+/* ---------- sewing faults found in review ---------- */
+function sewn(w, h, f, set) { /* f in mm */
+  const g = { ppm: 10, W: w * 10, H: h * 10, widthMm: w, heightMm: h, lab: new Uint8Array(w * h * 100).fill(255) };
+  for (let y = 0; y < g.H; y++) for (let x = 0; x < g.W; x++) if (f((x + 0.5) / 10, (y + 0.5) / 10)) g.lab[y * g.W + x] = 0;
+  const sh = require('../js/trace.js').shapes(g, 0.6), t = Date.now(), plan = S.plan(g, sh, [{ label: 0, set: { ...S.DEFAULTS, ...set } }]);
+  return { grid: g, sh, plan, ms: Date.now() - t };
+}
+const cross = (x, y) => Math.abs(x - y) < 3 || Math.abs(x + y - 40) < 3;
+test('a block crossed by a bar has no bare ends', () => {
+  for (const type of ['auto', 'satin']) { const c = sewn(40, 14, (x, y) => Math.abs(y - 7) < 0.8 || (Math.abs(x - 20) < 2.2 && Math.abs(y - 7) < 5), { type }); assert.ok(coverage(c, c.plan.objects[0]).bare < 0.02, type); }
+});
+test('fill never sews across a notch or slit', () => {
+  const longest = (c, f) => { let worst = 0, { cmds } = c.plan;
+    for (let i = 1; i < cmds.length; i++) { const a = cmds[i - 1], b = cmds[i]; if (b.c !== D.ST) continue; const n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)); let run = 0;
+      for (let k = 0; k <= n; k++) { const x = (a.x + (b.x - a.x) * k / n) / 10 + c.grid.widthMm / 2, y = (a.y + (b.y - a.y) * k / n) / 10 + c.grid.heightMm / 2; const near = [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].some(([u, v]) => f(x + u, y + v)); run = near ? 0 : run + 1; worst = Math.max(worst, run / 10); } }
+    return worst; };
+  assert.ok(longest(sewn(40, 40, cross, { type: 'fill' }), cross) < 0.8);
+  for (let o = 0; o < 2.4; o += 0.3) { const slit = (x, y) => x > 0 && y > 0 && x < 40 && y < 20 && !(x < 35 && Math.abs(y - 9 - o) < 1); assert.ok(longest(sewn(40, 20, slit, { type: 'fill', angle: 90 }), slit) < 0.8, 'slit at ' + o); }
+});
+test('every thread end is locked', () => {
+  for (const type of ['contour', 'center', 'fill', 'satin', 'run', 'border']) for (const f of [cross, (x, y) => Math.hypot(x % 10 - 5, y % 10 - 5) < 0.6]) {
+    const { cmds } = sewn(40, 40, f, { type }).plan;
+    cmds.forEach((c, i) => { if (c.c === D.ST && (i === cmds.length - 1 || cmds[i + 1].c === D.TRIM)) for (let k = 0; k < 4; k++) { const a = cmds[i - k], b = cmds[i - k - 1], d = Math.hypot(a.x - b.x, a.y - b.y); assert.ok(d > 0 && d < 12, `${type} at ${i}`); } });
+  }
+});
+test('dots under 1.2 mm are sewn as more than one hole', () => {
+  for (const type of ['run', 'bean', 'contour']) { const { cmds } = sewn(8, 8, (x, y) => Math.hypot(x - 4, y - 4) < 0.5, { type }).plan; assert.ok(new Set(cmds.filter(c => c.c === D.ST).map(c => c.x + ',' + c.y)).size >= 3, type); }
+});
+test('centre line on a large solid shape is quick', () => assert.ok(sewn(100, 100, () => true, { type: 'center' }).ms < 5000));

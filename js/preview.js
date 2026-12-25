@@ -48,7 +48,7 @@ function stitches(g, cmds, from, to, colorAt, v, o) {
 }
 
 function heat(g, cell, v) {
-  const stops = [[2, '#2b6fd6'], [4, '#27a7a0'], [6, '#5fb52c'], [9, '#f0c419'], [13, '#f07a13'], [1e9, '#cf1717']];
+  const stops = [[2, '#2b6fd6'], [4, '#27a7a0'], [6, '#5fb52c'], [9, '#f0c419'], [16, '#f07a13'], [1e9, '#cf1717']];
   for (const [k, n] of cell) {
     const y = ((k % 4096) + 4096) % 4096, Y = y > 2047 ? y - 4096 : y, X = (k - Y) / 4096;
     g.fillStyle = stops.find(s => n <= s[0])[1];
