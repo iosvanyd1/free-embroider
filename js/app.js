@@ -1,7 +1,7 @@
 {
 'use strict';
 const $ = id => document.getElementById(id);
-const { FABRICS, DEFAULTS } = Stitch, { ST, COLOR } = DST;
+const { FABRICS, PRESETS } = Stitch, { ST, COLOR } = DST;
 
 const HOOPS = [
   { id: 'eoc07-s', name: 'Poolin EOC07, 5.5 × 5.5 in', w: 140, h: 140, spm: 860 },
@@ -32,10 +32,11 @@ const SAMPLE = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="100
 const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 const threadName = h => { const l = Trace.rgb2lab(...Preview.rgb(h)); let b, bd = Infinity; for (const [n, x] of NAMES) { const q = Trace.rgb2lab(...Preview.rgb(x)), d = (l[0] - q[0]) ** 2 + (l[1] - q[1]) ** 2 + (l[2] - q[2]) ** 2; if (d < bd) { bd = d; b = n; } } return b; };
 
-let S = { w: 90, hoop: 'eoc07-s', fabric: 'woven', fabcol: '#f3f1ea', unit: 'mm', ncol: 0, bg: 'auto', order: null, layers: {}, shapes: [] };
+let S = { w: 90, hoop: 'eoc07-s', preset: 'balanced', fabric: 'woven', fabcol: '#f3f1ea', unit: 'mm', ncol: 0, bg: 'auto', order: null, layers: {}, shapes: [] };
 /* prefs without v were saved when the EOC05 hoop was the default, so their hoop is not a choice */
-try { const p = JSON.parse(localStorage.getItem('fe-prefs') || '{}'); for (const k of ['hoop', 'fabric', 'fabcol', 'unit']) if (typeof p[k] === 'string' && !(k === 'hoop' && !p.v)) S[k] = p[k]; } catch {}
+try { const p = JSON.parse(localStorage.getItem('fe-prefs') || '{}'); for (const k of ['hoop', 'preset', 'fabric', 'fabcol', 'unit']) if (typeof p[k] === 'string' && !(k === 'hoop' && !p.v)) S[k] = p[k]; } catch {}
 if (!FABRICS[S.fabric]) S.fabric = 'woven';
+if (!PRESETS[S.preset]) S.preset = 'balanced';
 let art = null, name = 'strawberry', fileLabel = 'Sample design: strawberry';
 let seg = null, grid = null, sh = null, P = null, segKey = '', gridKey = '';
 let sel = null;             /* {label} or {label, x, y} (x, y are 0..1 across the design) */
@@ -56,16 +57,14 @@ function step(from, to) {
 let timer = 0;
 function refresh(wait) {
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
-  try { localStorage.setItem('fe-prefs', JSON.stringify({ v: 2, hoop: S.hoop, fabric: S.fabric, fabcol: S.fabcol, unit: S.unit })); } catch {}
+  try { localStorage.setItem('fe-prefs', JSON.stringify({ v: 2, hoop: S.hoop, preset: S.preset, fabric: S.fabric, fabcol: S.fabcol, unit: S.unit })); } catch {}
   clearTimeout(timer);
   timer = setTimeout(() => { busy('Working out the stitches…'); setTimeout(() => { try { build(); busy(''); } catch (e) { console.error(e); busy('That picture could not be converted. Try fewer colours or a simpler picture.'); } }, 20); }, wait || 0);
 }
 function busy(t) { const b = $('busy'); b.textContent = ''; if (t) { const s = document.createElement('span'); s.textContent = t; b.append(s); } }
 
-const settings = (label, i) => {
-  const f = FABRICS[S.fabric];
-  return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, angle: i % 2 ? 135 : 45, ...(S.layers[label] || {}).set };
-};
+const settings = (label, i) => ({ ...Stitch.preset(PRESETS[S.preset] ? S.preset : 'balanced', S.fabric), angle: i % 2 ? 135 : 45, ...(S.layers[label] || {}).set });
+const edited = () => Object.values(S.layers).some(q => Object.keys(q.set || {}).length) || S.shapes.some(q => Object.keys(q.set).some(k => k !== 'off'));
 const colorOf = l => (S.layers[l] || {}).color || hex(seg.colors[l]);
 const isOn = l => { const q = S.layers[l] || {}; return q.on === undefined ? l !== seg.enclosed : q.on; };
 function shapeAt(label, x, y) {
@@ -233,6 +232,7 @@ function edit(k, v, tag) {
 }
 
 function panel() {
+  $('preset').value = S.preset; $('presetNote').textContent = PRESETS[S.preset].note + (edited() ? ' Some colours or shapes have their own settings.' : '');
   $('fabric').value = S.fabric; $('fabcol').value = S.fabcol; $('hoop').value = S.hoop; $('unit').value = S.unit; $('ncol').value = S.ncol; $('bg').value = S.bg;
   for (const i of ['width', 'height']) { $(i).step = S.unit === 'in' ? 0.05 : 1; $(i).min = S.unit === 'in' ? 0.2 : 5; }
   if (document.activeElement !== $('width')) $('width').value = show(grid.widthMm);
@@ -300,7 +300,7 @@ function panel() {
 function threadList() {
   const h = hoop(), s = P.stats, seq = []; P.colorAt.forEach(c => { const l = seq[seq.length - 1]; if (l && l.hex === c.hex) l.n += P.per[c.label]; else seq.push({ hex: c.hex, n: P.per[c.label] }); });
   return [`${name}: thread order`, '', ...seq.map((c, i) => `${i + 1}. ${threadName(c.hex)} (${c.hex})  ${c.n} stitches`), '',
-    `Size: ${(s.width).toFixed(1)} x ${(s.height).toFixed(1)} mm`, `Hoop: ${h.name}`, `Fabric: ${FABRICS[S.fabric].name}. Use ${FABRICS[S.fabric].backing}.`, `Stitches: ${s.stitches}`, '',
+    `Size: ${(s.width).toFixed(1)} x ${(s.height).toFixed(1)} mm`, `Hoop: ${h.name}`, `Preset: ${PRESETS[S.preset].name}${edited() ? ', with changes' : ''}`, `Fabric: ${FABRICS[S.fabric].name}. Use ${FABRICS[S.fabric].backing}.`, `Stitches: ${s.stitches}`, '',
     'DST files hold no colours, so the machine screen may show different ones.', 'Follow this list when it stops for a thread change.', ''].join('\r\n');
 }
 async function picture() {
@@ -320,6 +320,7 @@ async function save() {
 
 /* ---------- wiring ---------- */
 for (const h of HOOPS) $('hoop').append(el('option', { value: h.id }, h.name));
+for (const k in PRESETS) $('preset').append(el('option', { value: k }, PRESETS[k].name));
 for (const k in FABRICS) $('fabric').append(el('option', { value: k }, FABRICS[k].name));
 $('ncol').append(el('option', { value: 0 }, 'Automatic')); for (let i = 1; i <= 15; i++) $('ncol').append(el('option', { value: i }, i));
 $('open').onclick = () => $('file').click();
@@ -327,6 +328,12 @@ $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 $('save').onclick = save;
 $('undo').onclick = () => step(past, future); $('redo').onclick = () => step(future, past);
 $('hoop').onchange = e => { view.fit = true; change(() => { S.hoop = e.target.value; }); };
+/* a preset applies to the whole design: stitch edits go, colours and left-out shapes stay */
+$('preset').onchange = e => change(() => {
+  S.preset = e.target.value;
+  for (const l in S.layers) S.layers[l] = { ...S.layers[l], set: {} };
+  S.shapes = S.shapes.filter(q => q.set.off).map(q => ({ ...q, set: { off: true } }));
+});
 $('fabric').onchange = e => change(() => { S.fabric = e.target.value; });
 $('fabcol').onchange = e => change(() => { S.fabcol = e.target.value; });
 $('unit').onchange = e => { S.unit = e.target.value; refresh(0); };
@@ -378,7 +385,7 @@ const sized = new ResizeObserver(() => draw()); sized.observe(cv);
 /* ---------- start ---------- */
 async function start(saved) {
   try {
-    if (saved && saved.art) { const i = await load(saved.art); setArt(i, i.naturalWidth, i.naturalHeight, saved.fileLabel); name = saved.name; S = saved.S; }
+    if (saved && saved.art) { const i = await load(saved.art); setArt(i, i.naturalWidth, i.naturalHeight, saved.fileLabel); name = saved.name; S = { ...S, ...saved.S }; }
     else { const [i, w, h] = await loadSvg(SAMPLE); setArt(i, w, h, fileLabel); fitHoop(); }
   } catch (e) { console.error(e); }
   refresh(0);

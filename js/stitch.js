@@ -461,6 +461,18 @@ const FABRICS = {
   cap: { name: 'Cap or thick twill', spacing: 0.42, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
   thin: { name: 'Thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, backing: 'one layer of light no-show mesh' }
 };
+/* A preset adjusts the fabric's own numbers, so it stays right for towels and T-shirts alike. */
+const PRESETS = {
+  balanced: { name: 'Balanced', note: 'Sharp edges and normal coverage. Right for most designs.', set: () => ({}) },
+  fast: { name: 'Fast', note: 'Fewest stitches for a full design. Good for tests and large shapes; edges are softer.', set: f => ({ spacing: f.spacing * 1.2, length: 4.5, underlay: 1, edge: 0 }) },
+  quality: { name: 'Best quality', note: 'Closer rows, shorter stitches and stronger underlay. Takes longer.', set: f => ({ spacing: f.spacing * 0.92, length: 3, underlay: Math.min(3, f.underlay + 1), edge: 1 }) },
+  letters: { name: 'Small lettering', note: 'Slightly bolder strokes and light underlay, so small text stays readable.', set: f => ({ grow: 0.1, underlay: 1, spacing: f.spacing * 0.95, length: 2.5, edge: 1 }) },
+  cover: { name: 'Full coverage', note: 'Two layers, for light thread on dark fabric. Dense, so avoid it for small text and thin fabric.', set: () => ({ cover: 3, edge: 1 }) },
+  soft: { name: 'Soft and light', note: 'Open rows that bend with the fabric. Good for T-shirts and baby clothes.', set: f => ({ spacing: f.spacing * 1.3, length: 4, underlay: 1, edge: 1 }) },
+  patch: { name: 'Patch or badge', note: 'Filled shapes with a raised satin border.', set: f => ({ type: 'border', border: 2.5, underlay: Math.max(2, f.underlay) }) },
+  sketch: { name: 'Outline only', note: 'Just the outlines, sewn three times. The quickest of all.', set: () => ({ type: 'bean', passes: 3 }) }
+};
+const preset = (id, fabric) => { const f = FABRICS[fabric]; return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, ...PRESETS[id].set(f) }; };
 const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1 };
 
 /* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape. */
@@ -538,6 +550,6 @@ function stats(cmds, trims) {
     threadM: thread * 1.35 / 1000, dense: v.length ? v[Math.floor(v.length * 0.995)] : 0, cell };
 }
 
-const api = { plan, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
+const api = { plan, preset, PRESETS, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
 if (typeof module === 'object') module.exports = api; else root.Stitch = api;
 })(typeof self !== 'undefined' ? self : this);

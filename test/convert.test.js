@@ -77,3 +77,14 @@ test('satin keeps its spacing on the outside of a bend', () => {
   const gaps = pts.slice(1).map((v, i) => (v - pts[i]) * 5).filter(v => v > 0.05).sort((a, b) => a - b), mid = gaps[gaps.length >> 1];
   assert.ok(mid < 0.42, `typical outer gap ${mid.toFixed(2)} mm`);
 });
+
+test('every preset sews legally on every fabric, and speed and quality differ as named', () => {
+  const n = {};
+  for (const id in S.PRESETS) for (const fabric of ['woven', 'towel']) {
+    const c = convert(badge, 400, 400, 60, S.preset(id, fabric)), s = c.plan.stats;
+    assert.ok(s.stitches > 50 && s.longest <= 7.2, `${id} ${fabric}`);
+    if (!/sketch|soft|fast/.test(id)) for (const o of c.plan.objects) assert.ok(coverage(c, o).bare < 0.03, `${id} ${fabric} ${coverage(c, o).bare}`);
+    n[id + fabric] = s.stitches;
+  }
+  for (const f of ['woven', 'towel']) assert.ok(n['sketch' + f] < n['fast' + f] && n['fast' + f] < n['balanced' + f] && n['balanced' + f] < n['quality' + f] && n['quality' + f] < n['cover' + f] * 1.2, JSON.stringify(n));
+});
