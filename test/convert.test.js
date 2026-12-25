@@ -167,3 +167,12 @@ test('every preset says what it is for and names real fabrics, none both good an
     assert.ok(!p.on.some(f => p.not.includes(f)), id);
   }
 });
+test('fill rows are evenly spaced in the file, so no fabric shows between them', () => {
+  for (const [id, most] of [['balanced', 0.36], ['quality', 0.29]]) for (const angle of [45, 135]) {
+    const { cmds } = sewn(40, 40, () => true, { ...S.preset(id, 'woven'), angle, type: 'fill', underlay: 0, edge: 0 }).plan, at = new Map();
+    for (let i = 1; i < cmds.length; i++) { const a = cmds[i - 1], b = cmds[i]; if (b.c !== D.ST || a.c !== D.ST || Math.hypot(b.x - a.x, b.y - a.y) < 15) continue;
+      const v = q => (angle === 45 ? q.y - q.x : q.y + q.x) * Math.SQRT1_2 / 10; if (Math.abs(v(a) - v(b)) < 0.01) at.set(Math.round(v(a) * 1000), v(a)); }
+    const rows = [...at.values()].sort((a, b) => a - b), mid = rows.filter(v => Math.abs(v) < 15), gaps = mid.slice(1).map((v, i) => v - mid[i]);
+    assert.ok(mid.length > 60 && Math.max(...gaps) < most, `${id} ${angle}: ${mid.length} rows, widest ${Math.max(...gaps).toFixed(3)}`);
+  }
+});

@@ -311,9 +311,14 @@ function sections(R, ang, gap, inset, pull) {
   const c = Math.cos(ang), s = Math.sin(ang), box = [[0, 0], [R.w, 0], [0, R.h], [R.w, R.h]].map(q => R.mm(q[0], q[1]));
   const U = box.map(q => q[0] * c + q[1] * s), V = box.map(q => q[1] * c - q[0] * s);
   const u0 = Math.min(...U), u1 = Math.max(...U), v0 = Math.min(...V), v1 = Math.max(...V), du = 0.8 / R.k, secs = [];
+  /* The file stores whole tenths of a mm. Rows that miss that raster are pushed up to 0.07 mm out of place, which
+     opens thin gaps, so at 0, 45, 90 and 135 degrees the spacing is taken down to the next raster step. */
+  const turn = ((ang * 180 / Math.PI) % 90 + 90) % 90, unit = turn < 0.01 || turn > 89.99 ? 0.1 : Math.abs(turn - 45) < 0.01 ? Math.SQRT1_2 / 10 : 0;
+  if (unit) gap = Math.max(1, Math.floor(gap / unit + 0.1)) * unit;
+  const shift = unit && R.centre ? (R.centre[1] * c - R.centre[0] * s) % unit : 0, at = j => j * gap + shift;
   let live = [];
-  for (let j = Math.ceil(v0 / gap); j * gap <= v1; j++) {
-    const v = j * gap, row = []; let on = null, u = u0;
+  for (let j = Math.ceil((v0 - shift) / gap); at(j) <= v1; j++) {
+    const v = at(j), row = []; let on = null, u = u0;
     for (; u <= u1; u += du) {
       const inn = R.depth(u * c - v * s, u * s + v * c) > inset;
       if (inn && on === null) on = u; else if (!inn && on !== null) { if (u - on > 0.25) row.push([on - pull, u + pull, j]); on = null; }
@@ -326,7 +331,7 @@ function sections(R, ang, gap, inset, pull) {
     }
     live = next;
   }
-  return { secs, xy: (u, v) => [u * c - v * s, u * s + v * c] };
+  return { secs, xy: (u, j) => { const v = at(j); return [u * c - v * s, u * s + v * c]; } };
 }
 
 const PATTERNS = {
@@ -355,7 +360,7 @@ function rowFill(R, o, from) {
   while (left.length) {
     let b, bd = Infinity;
     for (const q of left) for (let k = 0; k < 4; k++) {
-      const r = q.rows[k & 1 ? q.rows.length - 1 : 0], p = xy(r[k >> 1], r[2] * o.spacing), d = hyp(p[0] - cur[0], p[1] - cur[1]);
+      const r = q.rows[k & 1 ? q.rows.length - 1 : 0], p = xy(r[k >> 1], r[2]), d = hyp(p[0] - cur[0], p[1] - cur[1]);
       if (d < bd) { bd = d; b = [q, k]; }
     }
     const [q, k] = b, rows = k & 1 ? q.rows.slice().reverse() : q.rows; let rev = k >> 1; let out = [];
@@ -363,8 +368,8 @@ function rowFill(R, o, from) {
       const off = pat ? pat.off(((j % 1e4) + 1e4)) * L : (((j * 7) % 5 + 5) % 5) * 0.2 * L, pts = [a];
       if (z - a > (pat ? L * 1.2 : L)) for (let u = Math.ceil((a - off) / L) * L + off; u < z - 0.7; u += L) if (u > a + 0.7) pts.push(u);
       pts.push(z); if (rev) pts.reverse();
-      if (out.length && crosses(R, out[out.length - 1], xy(pts[0], j * o.spacing), o.pull)) { polys.push(out); out = []; }
-      for (const u of pts) out.push(xy(u, j * o.spacing));
+      if (out.length && crosses(R, out[out.length - 1], xy(pts[0], j), o.pull)) { polys.push(out); out = []; }
+      for (const u of pts) out.push(xy(u, j));
       rev ^= 1;
     }
     if (out.length) polys.push(out); cur = out[out.length - 1]; left = left.filter(x => x !== q);
@@ -500,11 +505,11 @@ function stitchShape(R, o, from) {
 /* ---------- whole design ---------- */
 const FABRICS = {
   woven: { name: 'Woven cotton, canvas, denim', short: 'cotton and denim', spacing: 0.40, pull: 0.15, underlay: 1, backing: 'one layer of medium tear-away' },
-  knit: { name: 'T-shirt or jersey knit', short: 'T-shirts', spacing: 0.42, pull: 0.30, underlay: 2, backing: 'one layer of cut-away' },
+  knit: { name: 'T-shirt or jersey knit', short: 'T-shirts', spacing: 0.40, pull: 0.30, underlay: 2, least: 0.35, backing: 'one layer of cut-away' },
   sweat: { name: 'Sweatshirt or hoodie', short: 'hoodies', spacing: 0.40, pull: 0.35, underlay: 2, backing: 'one layer of heavy cut-away' },
   towel: { name: 'Towel, fleece or terry', short: 'towels and fleece', spacing: 0.38, pull: 0.35, underlay: 3, backing: 'tear-away below, water-soluble film on top' },
-  cap: { name: 'Cap or thick twill', short: 'caps and twill', spacing: 0.42, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
-  thin: { name: 'Thin or silky fabric', short: 'thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, backing: 'one layer of light no-show mesh' }
+  cap: { name: 'Cap or thick twill', short: 'caps and twill', spacing: 0.40, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
+  thin: { name: 'Thin or silky fabric', short: 'thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, least: 0.35, backing: 'one layer of light no-show mesh' }
 };
 /* A preset adjusts the fabric's own numbers, so it stays right for towels and T-shirts alike.
    on / not: fabrics it suits and does not suit, with the reason in why. */
@@ -515,9 +520,9 @@ const PRESETS = {
   fast: { name: 'Fast', note: 'Fewest stitches for a full design. Good for tests and large shapes; edges are softer.',
     good: 'Test runs and large, simple shapes.', on: ['woven', 'sweat', 'cap'], not: ['knit', 'towel'], why: 'Light underlay lets stretchy fabric shift and towel loops poke through.',
     set: f => ({ spacing: f.spacing * 1.2, length: 4.5, underlay: 1, edge: 0 }) },
-  quality: { name: 'Best quality', note: 'Closer rows, shorter stitches and stronger underlay. Takes longer.',
+  quality: { name: 'Best quality', note: 'Tightly packed rows with no fabric showing, shorter stitches and stronger underlay. Takes longer.',
     good: 'Gifts, uniforms and anything you will keep or sell.', on: ['woven', 'sweat', 'cap', 'knit', 'towel'], not: ['thin'], why: 'The extra stitches can pucker thin fabric.',
-    set: f => ({ spacing: f.spacing * 0.92, length: 3, underlay: Math.min(3, f.underlay + 1), edge: 1 }) },
+    set: f => ({ spacing: Math.max(f.spacing * 0.8, f.least || 0), length: 3, underlay: Math.min(3, f.underlay + 1), edge: 1 }) },
   letters: { name: 'Small lettering', note: 'Slightly bolder strokes and light underlay, so small text stays readable.',
     good: 'Names, monograms and small text.', on: ['woven', 'cap', 'sweat'], not: ['towel'], why: 'Small letters sink into the pile.',
     set: f => ({ grow: 0.1, underlay: 1, spacing: f.spacing * 0.95, length: 2.5, edge: 1 }) },
@@ -584,7 +589,7 @@ function plan(grid, sh, layers, override) {
         const s = q.s, k = grid.ppm, dx = Math.max(s.x0 / k - pos[0], 0, pos[0] - s.x1 / k), dy = Math.max(s.y0 / k - pos[1], 0, pos[1] - s.y1 / k), d = hyp(dx, dy);
         if (d < bd) { bd = d; b = i; }
       });
-      const { s, o } = todo.splice(b, 1)[0], R = region(grid, sh, s, o.grow), start = cmds.length;
+      const { s, o } = todo.splice(b, 1)[0], R = region(grid, sh, s, o.grow), start = cmds.length; R.centre = [cx, cy];
       const r = stitchShape(R, o, pos);
       r.groups.forEach((g, i) => go(g, i ? R : null));
       objects.push({ id: s.id, label: s.label, type: r.type, from: start, to: cmds.length, width: R.half * 2, area: R.area });
