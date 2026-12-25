@@ -15,6 +15,7 @@ Sew a test on scrap fabric first.
 ## Features
 
 - **Stitch types:** automatic, tatami fill (five patterns), satin column, contour fill, fill with satin edge, satin outline, running outline, triple outline, centre line. Set per colour, or click one shape to change only that shape.
+- **Lines and coverage:** line thickness, line weight (one, three or five passes), standard, full or double coverage, and an edge line that keeps lettering sharp.
 - **Settings:** angle, row spacing, stitch length, edge width, pull compensation, underlay, with presets for six fabrics.
 - **Preview:** realistic thread, plain stitches, needle density, original artwork, jumps, needle points, and a stitch-out simulator.
 - **Checks:** hoop size, needle density, details too thin to sew, thread changes.

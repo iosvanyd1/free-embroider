@@ -28,18 +28,26 @@ function edt(m, w, h) {
   return out;
 }
 
-function region(grid, sh, s) {
-  const pad = 2, w = s.x1 - s.x0 + 1 + 2 * pad, h = s.y1 - s.y0 + 1 + 2 * pad, m = new Uint8Array(w * h);
+/* One shape as a mask with its distance field. grow (mm) thickens or thins it on every side. */
+function region(grid, sh, s, grow) {
+  const k = grid.ppm, g = (grow || 0) * k, pad = 2 + Math.ceil(Math.max(0, g));
+  const w = s.x1 - s.x0 + 1 + 2 * pad, h = s.y1 - s.y0 + 1 + 2 * pad, m = new Uint8Array(w * h);
   for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++)
     if (sh.id[y * grid.W + x] === s.id) m[(y - s.y0 + pad) * w + x - s.x0 + pad] = 1;
-  const dt = edt(m, w, h), k = grid.ppm; let max = 0;
-  for (const v of dt) if (v > max) max = v;
+  let dt = null, max = 0;
+  if (g > 0) { const out = edt(m.map(v => 1 - v), w, h); for (let i = 0; i < m.length; i++) if (out[i] <= g) m[i] = 1; }
+  if (g < 0) { /* never thin a stroke below about 0.7 mm */
+    dt = edt(m, w, h); for (const v of dt) if (v > max) max = v;
+    const cut = Math.min(-g, Math.max(0, max - 0.35 * k)); for (let i = 0; i < m.length; i++) if (dt[i] <= cut) m[i] = 0;
+  }
+  if (g || !dt) dt = edt(m, w, h);
+  max = 0; let n = 0; for (const v of dt) { if (v > max) max = v; if (v) n++; }
   const ox = s.x0 - pad, oy = s.y0 - pad;
   const depth = (x, y) => {
     const X = Math.floor(x * k) - ox, Y = Math.floor(y * k) - oy;
     return X < 0 || Y < 0 || X >= w || Y >= h ? 0 : dt[Y * w + X] / k;
   };
-  return { m, dt, w, h, k, ox, oy, depth, half: max / k, area: s.n / (k * k), shape: s,
+  return { m, dt, w, h, k, ox, oy, depth, half: max / k, area: n / (k * k), shape: s,
     mm: (X, Y) => [(X + ox + 0.5) / k, (Y + oy + 0.5) / k] };
 }
 
@@ -91,7 +99,8 @@ function running(p, step) {
   }
   return out;
 }
-const bean = p => { const o = [p[0]]; for (let i = 1; i < p.length; i++) o.push(p[i], p[i - 1], p[i]); return o; };
+/* each stitch sewn n times (n odd) */
+const bean = (p, n) => { const o = [p[0]]; for (let i = 1; i < p.length; i++) { o.push(p[i]); for (let k = 1; k < n; k += 2) o.push(p[i - 1], p[i]); } return o; };
 
 /* ---------- contours of the distance field ---------- */
 function contours(R, levels) {
@@ -228,25 +237,30 @@ function graph(R) {
 }
 
 /* ---------- satin ---------- */
-/* Zig-zag along p. width(x, y, nx, ny, side) gives the reach on each side. */
+/* Zig-zag along p. reach(x, y, nx, ny) gives the distance to the edge on one side.
+   Spacing is kept on whichever edge travels furthest, so the outside of a bend stays closed. */
 function satin(p, spacing, reach, o) {
-  const c = resample(p, spacing / 2), n = c.length, out = [], loop = isLoop(p);
-  const win = Math.max(2, Math.round((o.look || 0.6) / (spacing / 2)));
-  const last = [null, null]; let flip = 0;
+  const fine = 0.05, c = resample(p, fine), n = c.length, out = [], loop = isLoop(p), gap = spacing / 2;
+  const win = Math.max(4, Math.round((o.look || 0.6) / fine)), last = [null, null];
+  let flip = 0, side = 0, run = gap, pl = null, pr = null, pc = null;
   for (let i = 0; i < n; i++) {
     const at = j => loop ? c[((j % (n - 1)) + n - 1) % (n - 1)] : c[Math.min(n - 1, Math.max(0, j))];
-    const a = at(i - win), b = at(i + win), L = hyp(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
-    const sd = i & 1, s = sd ? 1 : -1;
+    const a = at(i - win), b = at(i + win), L = hyp(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L, e = o.half || 1;
+    const l = [c[i][0] - nx * e, c[i][1] - ny * e], r0 = [c[i][0] + nx * e, c[i][1] + ny * e];
+    if (pl) run += Math.min(fine * 4, Math.max(hyp(l[0] - pl[0], l[1] - pl[1]), hyp(r0[0] - pr[0], r0[1] - pr[1]), hyp(c[i][0] - pc[0], c[i][1] - pc[1])));
+    pl = l; pr = r0; pc = c[i];
+    if (run < gap && i < n - 1) continue;
+    run = Math.max(0, run - gap); if (run > gap) run = 0;
+    const s = side ? 1 : -1;
     let r = reach(c[i][0], c[i][1], nx * s, ny * s);
-    let q = [c[i][0] + nx * s * r, c[i][1] + ny * s * r];
+    const tip = [c[i][0] + nx * s * r, c[i][1] + ny * s * r];
     /* short stitches on the tight side of a bend */
-    if (last[sd] && hyp(q[0] - last[sd][0], q[1] - last[sd][1]) < spacing * 0.45 && r > 0.6) {
-      if (flip++ & 1) { r *= 0.7; q = [c[i][0] + nx * s * r, c[i][1] + ny * s * r]; }
-    }
-    last[sd] = [c[i][0] + nx * s * r, c[i][1] + ny * s * r];
+    if (last[side] && hyp(tip[0] - last[side][0], tip[1] - last[side][1]) < spacing * 0.55 && r > 0.6 && flip++ & 1) r *= 0.68;
+    last[side] = tip;
+    const q = [c[i][0] + nx * s * r, c[i][1] + ny * s * r]; side ^= 1;
     if (out.length) {
       const w = out[out.length - 1], d = hyp(q[0] - w[0], q[1] - w[1]);
-      if (d > MAX_STITCH) { const k = Math.ceil(d / MAX_STITCH), sh = ((i % 4) - 1.5) * 0.08; for (let j = 1; j < k; j++) { const t = j / k + sh; out.push([w[0] + (q[0] - w[0]) * t, w[1] + (q[1] - w[1]) * t]); } }
+      if (d > MAX_STITCH) { const k = Math.ceil(d / MAX_STITCH), sh = ((out.length % 4) - 1.5) * 0.08; for (let j = 1; j < k; j++) { const t = j / k + sh; out.push([w[0] + (q[0] - w[0]) * t, w[1] + (q[1] - w[1]) * t]); } }
     }
     out.push(q);
   }
@@ -256,7 +270,7 @@ function satin(p, spacing, reach, o) {
 function satinRegion(R, o, from) {
   const g = graph(R); if (!g.edges.length) return null;
   const reach = (scale, pull) => (x, y, nx, ny) => {
-    const cap = Math.max(R.depth(x, y) * 1.35 + 0.15, 0.3); let t = 0;
+    const cap = Math.max(R.depth(x, y) * 1.6 + 0.2, 0.3); let t = 0;
     while (t < cap && R.depth(x + nx * t, y + ny * t) > 0) t += 0.05;
     return Math.max(0.4, t * scale + pull);
   };
@@ -267,8 +281,9 @@ function satinRegion(R, o, from) {
   for (const s of order) {
     if (seen.has(s)) continue;
     const out = [], stack = [{ n: s, back: null }]; seen.add(s);
-    const top = e => satin(e, o.spacing * (R.half < 2 ? 0.88 : 1), reach(1, o.pull), { look: Math.min(1.2, R.half * 0.8) });
-    const under = p => o.underlay && R.half > 1.4 ? satin(p, 2.4, reach(0.62, 0), { look: 0.8 }) : running(p, 2);
+    const top = e => satin(e, o.spacing * (R.half < 2 ? 0.88 : 1), reach(1, o.pull), { look: Math.min(1.2, R.half * 0.8), half: R.half });
+    const under = p => o.cover > 2 ? satin(p, o.spacing * 2, reach(0.9, 0), { look: 0.8, half: R.half }) /* double: a first full pass */
+      : o.underlay && R.half > 1.4 ? satin(p, 2.4, reach(0.62, 0), { look: 0.8 }) : running(p, 2);
     while (stack.length) {
       const f = stack[stack.length - 1], e = adj[f.n].find(q => !done.has(q));
       if (!e) { if (f.back) out.push(...f.back()); stack.pop(); continue; }
@@ -347,10 +362,10 @@ function travel(R, a, b, limit) {
   const d = hyp(b[0] - a[0], b[1] - a[1]);
   if (d > limit) return null;
   if (d < 0.8 || clear(R, a, b)) return [a, b];
-  const g = Math.max(0.5, Math.sqrt(R.w * R.h) / R.k / 250), W = Math.ceil(R.w / R.k / g) + 1, H = Math.ceil(R.h / R.k / g) + 1, [ax, ay] = R.mm(0, 0);
+  const g = Math.max(0.3, Math.sqrt(R.w * R.h) / R.k / 250), W = Math.ceil(R.w / R.k / g) + 1, H = Math.ceil(R.h / R.k / g) + 1, [ax, ay] = R.mm(0, 0);
   const cell = p => { let bi = -1, bd = 9; const cx = Math.round((p[0] - ax) / g), cy = Math.round((p[1] - ay) / g);
     for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const X = cx + u, Y = cy + v; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const e = hyp(u, v); if (e < bd && ok(X, Y)) { bd = e; bi = Y * W + X; } } return bi; };
-  const ok = (X, Y) => R.depth(ax + X * g, ay + Y * g) > 0.25, s = cell(a), t = cell(b);
+  const ok = (X, Y) => R.depth(ax + X * g, ay + Y * g) > 0.12, s = cell(a), t = cell(b);
   if (s < 0 || t < 0) return null;
   const prev = new Int32Array(W * H).fill(-1); prev[s] = s; let q = [s];
   for (let step = 0; q.length && prev[t] < 0 && step * g < limit * 1.5; step++) {
@@ -385,10 +400,12 @@ function nearestFirst(loops, from) {
 }
 
 function stitchShape(R, o, from) {
+  if (o.cover === 2) o = { ...o, spacing: Math.max(0.28, o.spacing * 0.85) };
   let type = o.type === 'auto' ? autoType(R) : o.type; const groups = [];
   const add = p => { if (p && p.length) groups.push(...p); };
   const at = () => groups.length ? groups[groups.length - 1][groups[groups.length - 1].length - 1] : from;
   const outline = lv => { const l = Math.min(lv, R.half * 0.5); return nearestFirst(contours(R, [l])[0], at()); };
+  const mark = (g, k) => { g[k] = true; return g; }; /* hop: never sew across bare fabric; top: only short hops over finished stitches */
   const under = inset => {
     if (!o.underlay || R.half < 0.9) return;
     if (o.underlay > 1) add(outline(0.6).map(p => running(p, 2.2)));
@@ -397,31 +414,38 @@ function stitchShape(R, o, from) {
   };
   if (type === 'satin' && R.half > 6) type = 'fill';
   if (type === 'border' && R.half < o.border * 0.75) type = 'satin';
-  if (type === 'satin') { const p = satinRegion(R, o, from); if (p) add(p); else type = 'fill'; }
+  if (type === 'satin') {
+    /* a line of small stitches just inside the edge holds the satin's ends straight */
+    const rim = o.edge && R.half > 0.6 ? outline(Math.min(0.4, R.half * 0.35)).map(p => running(p, 1.6)) : [];
+    const p = satinRegion(R, o, rim.length ? rim[rim.length - 1][0] : from);
+    if (p) { add(rim); add(p); } else type = 'fill';
+  }
   if (type === 'bean-center' || type === 'center') {
     const g = graph(R);
-    for (const e of g.edges) { let p = e.p; const a = at(); if (e.ring) p = rotateLoop(p, a); else if (hyp(p[0][0] - a[0], p[0][1] - a[1]) > hyp(p[p.length - 1][0] - a[0], p[p.length - 1][1] - a[1])) p = p.slice().reverse(); add([bean(running(p, 1.8))]); }
+    for (const e of g.edges) { let p = e.p; const a = at(); if (e.ring) p = rotateLoop(p, a); else if (hyp(p[0][0] - a[0], p[0][1] - a[1]) > hyp(p[p.length - 1][0] - a[0], p[p.length - 1][1] - a[1])) p = p.slice().reverse(); add([bean(running(p, 1.8), o.passes || 3)]); }
     if (!g.edges.length) type = 'fill';
   }
   if (type === 'fill' || type === 'border') { 
     under(0.5);
+    if (o.cover > 2) add(rowFill(R, { ...o, angle: o.angle + 90, spacing: o.spacing * 1.5, pull: 0, inset: 0.25 }, at())); /* double: a crossing layer first */
     const small = o.type === 'auto' && R.half < 3.4, rows = rowFill(R, small ? { ...o, pattern: 'smooth' } : o, at());
     rows.forEach((g, i) => { if (i) g.top = true; }); /* travel here would lie on finished stitches */
     add(rows);
+    if (o.edge && type === 'fill') add(outline(0.12).map(p => mark(running(p, 1.8), 'top')));
   }
   if (type === 'contour') {
     under(0.5);
+    if (o.cover > 2) add(rowFill(R, { ...o, pattern: 'tatami', spacing: o.spacing * 1.5, pull: 0, inset: 0.25 }, at()));
     const lv = []; for (let v = 0.15; v < R.half - 0.1; v += o.spacing) lv.push(v);
     if (lv.length) add(nearestFirst(contours(R, lv).flat(), at()).map(p => running(p, Math.min(o.length, 2.6))));
   }
-  const mark = (g, k) => { g[k] = true; return g; }; /* hop: never sew across bare fabric */
-  if (type === 'run') add(outline(0.2).map(p => mark(running(p, 2.2), 'hop')));
-  if (type === 'bean') add(outline(0.25).map(p => mark(bean(running(p, 2.2)), 'hop')));
+  if (type === 'run') add(outline(0.2).map(p => mark(bean(running(p, 2.2), o.passes || 1), 'hop')));
+  if (type === 'bean') add(outline(0.25).map(p => mark(bean(running(p, 2.2), o.passes || 3), 'hop')));
   if (type === 'border' || type === 'outline') {
     const hw = Math.min(o.border / 2, Math.max(0.5, R.half * 0.6));
     for (const p of outline(hw)) {
       const q = rotateLoop(p, at());
-      add([mark([...running(q, 2), ...satin(q, o.spacing, () => hw + o.pull, { look: 0.5 })], type === 'outline' ? 'hop' : 'top')]);
+      add([mark([...running(q, 2), ...satin(q, o.spacing, () => hw + o.pull, { look: 0.5, half: hw })], type === 'outline' ? 'hop' : 'top')]);
     }
   }
   if (!groups.length) add(rowFill(R, { ...o, spacing: Math.min(o.spacing, 0.35) }, from));
@@ -437,7 +461,7 @@ const FABRICS = {
   cap: { name: 'Cap or thick twill', spacing: 0.42, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
   thin: { name: 'Thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, backing: 'one layer of light no-show mesh' }
 };
-const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2 };
+const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1 };
 
 /* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape. */
 function plan(grid, sh, layers, override) {
@@ -483,7 +507,7 @@ function plan(grid, sh, layers, override) {
         const s = q.s, k = grid.ppm, dx = Math.max(s.x0 / k - pos[0], 0, pos[0] - s.x1 / k), dy = Math.max(s.y0 / k - pos[1], 0, pos[1] - s.y1 / k), d = hyp(dx, dy);
         if (d < bd) { bd = d; b = i; }
       });
-      const { s, o } = todo.splice(b, 1)[0], R = region(grid, sh, s), start = cmds.length;
+      const { s, o } = todo.splice(b, 1)[0], R = region(grid, sh, s, o.grow), start = cmds.length;
       const r = stitchShape(R, o, pos);
       r.groups.forEach((g, i) => go(g, i ? R : null));
       objects.push({ id: s.id, label: s.label, type: r.type, from: start, to: cmds.length, width: R.half * 2, area: R.area });

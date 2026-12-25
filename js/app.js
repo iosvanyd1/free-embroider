@@ -259,6 +259,11 @@ function panel() {
   const eff = made ? made.type : set.type, has = (...a) => set.type === 'auto' && !made || a.includes(eff), rows = [];
   const slide = (k, n, a, b, st, f) => rows.push(el('label', {}, el('span', { className: 'val' }, n, el('b', {}, f(set[k]))), el('input', { type: 'range', id: 'o-' + k, min: a, max: b, step: st, value: set[k], oninput: e => { e.target.previousSibling.lastChild.textContent = f(+e.target.value); edit(k, +e.target.value, k); } })));
   const pick = (k, n, list) => { const s = el('select', { id: 'o-' + k, onchange: e => edit(k, isNaN(+e.target.value) ? e.target.value : +e.target.value) }, ...list.map(([v, x]) => el('option', { value: v }, x))); s.value = set[k]; rows.push(el('label', {}, n, s)); };
+  if (!set.passes) set.passes = eff === 'run' ? 1 : 3;
+  slide('grow', 'Line thickness', -0.5, 1.5, 0.05, v => v ? `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)} mm per side` : 'As drawn');
+  if (has('run', 'bean', 'center', 'bean-center')) pick('passes', 'Line weight', [[1, 'Light, one pass'], [3, 'Bold, three passes'], [5, 'Extra bold, five passes']]);
+  if (has('fill', 'border', 'satin', 'contour')) pick('cover', 'Coverage', [[1, 'Standard'], [2, 'Full, closer rows'], [3, 'Double, two layers']]);
+  if (has('fill', 'satin')) pick('edge', 'Edges', [[1, 'Sharp, with an edge line'], [0, 'Soft, no edge line']]);
   if (has('fill', 'border')) pick('pattern', 'Fill pattern', [['tatami', 'Tatami (standard)'], ['brick', 'Brick'], ['twill', 'Twill diagonal'], ['chevron', 'Chevron'], ['smooth', 'Smooth, long stitches']]);
   if (has('fill', 'border')) slide('angle', 'Stitch angle', 0, 175, 5, v => v + '°');
   if (has('fill', 'border', 'satin', 'contour', 'outline')) slide('spacing', 'Row spacing (lower is denser)', 0.3, 1.5, 0.02, v => v.toFixed(2) + ' mm');
@@ -278,7 +283,7 @@ function panel() {
   const say = (bad, good, text) => C.push(bad ? [good === null ? 'tip' : 'bad', text] : good ? ['', good] : null);
   say(!s.stitches, '', 'Nothing is switched on to stitch.');
   say(over, `Fits the ${size(h.w)} × ${size(h.h)} hoop.`, `Larger than the ${size(h.w)} × ${size(h.h)} hoop. Press Fit to hoop.`);
-  say(s.dense > 14, 'Density is safe for the needle.', `Up to ${s.dense} needle holes in one square mm. Raise the row spacing or use lighter underlay; see the Density view.`);
+  say(s.dense > 16, 'Density is safe for the needle.', `Up to ${s.dense} needle holes in one square mm. Set Coverage to Standard, raise the row spacing or use lighter underlay; see the Density view.`);
   const thin = P.objects.filter(o => o.width < 0.8).length;
   say(thin, 'No details too thin to sew.', `${thin} ${thin === 1 ? 'detail is' : 'details are'} under 0.8 mm wide and may look rough. Make the design larger or remove them.`);
   if (P.objects.length > 350) say(true, null, `${P.objects.length} separate shapes. This looks like a photo or shaded picture; try fewer colours.`);

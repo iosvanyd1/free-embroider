@@ -57,3 +57,23 @@ test('dense rows never lose an end point, which would leave a wedge-shaped gap',
     for (const o of c.plan.objects) assert.ok(coverage(c, o, 0.3).bare < 0.001, `${angle} ${spacing} ${coverage(c, o, 0.3).bare}`);
   }
 });
+
+test('line thickness widens and thins a stroke by the amount asked', () => {
+  const bar = picture(400, 200, (x, y) => x > 40 && x < 360 && y > 80 && y < 120 ? K : W); /* 40 x 5 mm */
+  const high = grow => convert(bar, 400, 200, 40, { grow, pull: 0 }).plan.stats.height;
+  assert.ok(Math.abs(high(0.5) - high(0) - 1) < 0.35, `${high(0)} ${high(0.5)}`);
+  assert.ok(Math.abs(high(0) - high(-0.5) - 1) < 0.35, `${high(0)} ${high(-0.5)}`);
+  assert.ok(convert(bar, 400, 200, 8, { grow: -0.5 }).plan.stats.stitches > 5, 'thin strokes must not vanish');
+});
+test('double coverage adds a second layer under the first', () => {
+  for (const type of ['fill', 'satin', 'contour']) {
+    const n = cover => convert(badge, 400, 400, 60, { type, cover }).plan.stats.stitches;
+    assert.ok(n(3) > n(1) * 1.3, type); assert.ok(n(2) > n(1) * 1.05, type);
+  }
+});
+test('satin keeps its spacing on the outside of a bend', () => {
+  const ring = picture(300, 300, (x, y) => { const r = Math.hypot(x - 150, y - 150); return r > 70 && r < 140 ? K : W; }); /* a tight 10 mm ring */
+  const c = convert(ring, 300, 300, 10, { type: 'satin', pull: 0, edge: 0 }), pts = c.plan.cmds.filter(q => q.c === D.ST && Math.hypot(q.x, q.y) > 47).map(q => Math.atan2(q.y, q.x)).sort((a, b) => a - b);
+  const gaps = pts.slice(1).map((v, i) => (v - pts[i]) * 5).filter(v => v > 0.05).sort((a, b) => a - b), mid = gaps[gaps.length >> 1];
+  assert.ok(mid < 0.42, `typical outer gap ${mid.toFixed(2)} mm`);
+});
