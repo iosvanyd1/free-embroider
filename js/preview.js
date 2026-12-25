@@ -22,7 +22,7 @@ function shade(hex) {
 /* Draw commands [from, to) with view v = {s: px per 0.1mm, x, y}. */
 function stitches(g, cmds, from, to, colorAt, v, o) {
   g.lineCap = 'round'; g.lineJoin = 'round';
-  const w = 4 * v.s, fine = w > 2.2 && o.mode === 'real', body = Math.max(o.mode === 'line' ? 0.8 : 1, o.mode === 'line' ? Math.min(1.4, w * 0.35) : w);
+  const w = 4 * v.s * (o.thick || 1), fine = w > 2.2 && o.mode === 'real', body = Math.max(o.mode === 'line' ? 0.8 : 1, o.mode === 'line' ? Math.min(1.4, w * 0.35) : w);
   let li = 0; while (li + 1 < colorAt.length && colorAt[li + 1].at <= from) li++;
   let px = from ? cmds[from - 1].x : 0, py = from ? cmds[from - 1].y : 0, last = from ? cmds[from - 1].c : JUMP;
   for (let i = from; i < to; i++) {

@@ -447,7 +447,7 @@ function nearestFirst(loops, from) {
 }
 
 function stitchShape(R, o, from) {
-  if (o.cover === 2) o = { ...o, spacing: Math.max(0.28, o.spacing * 0.85) };
+  if (o.cover === 2) o = { ...o, spacing: Math.min(o.spacing, Math.max(0.28, o.spacing * 0.85)) };
   let type = o.type === 'auto' ? autoType(R) : o.type; const groups = [];
   const add = p => { if (p && p.length) groups.push(...p); };
   const at = () => groups.length ? groups[groups.length - 1][groups[groups.length - 1].length - 1] : from;
@@ -539,7 +539,13 @@ const PRESETS = {
     good: 'Line drawings, light decoration and quick marks.', on: ['woven', 'knit', 'thin'], not: ['towel'], why: 'Thin lines disappear into the pile.',
     set: () => ({ type: 'bean', passes: 3 }) }
 };
-const preset = (id, fabric) => { const f = FABRICS[fabric]; return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, ...PRESETS[id].set(f) }; };
+/* Thread weight: a higher number is thinner. k scales the row spacing and the drawn thread, against 40 wt. */
+const THREADS = {
+  40: { name: '40 wt, standard', k: 1, note: '75/11 needle. The usual machine embroidery thread.' },
+  60: { name: '60 wt, thin', k: 0.75, note: '60/8 or 65/9 needle. For tiny lettering and fine detail; rows sit closer, so expect more stitches.' },
+  30: { name: '30 wt, thick', k: 1.2, note: '90/14 needle. Bold look with fewer stitches; avoid tiny lettering.' }
+};
+const preset = (id, fabric, thread) => { const b = FABRICS[fabric], k = (THREADS[thread] || THREADS[40]).k, f = { ...b, spacing: b.spacing * k, least: (b.least || 0) * k }; return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, ...PRESETS[id].set(f) }; };
 const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1 };
 
 /* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape. */
@@ -620,6 +626,6 @@ function stats(cmds, trims) {
     threadM: thread * 1.35 / 1000, dense: v.length ? v[Math.floor(v.length * 0.995)] : 0, hot: v.filter(n => n > 16).length, peak: v.length ? v[v.length - 1] : 0, cell };
 }
 
-const api = { plan, preset, PRESETS, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
+const api = { plan, preset, THREADS, PRESETS, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
 if (typeof module === 'object') module.exports = api; else root.Stitch = api;
 })(typeof self !== 'undefined' ? self : this);

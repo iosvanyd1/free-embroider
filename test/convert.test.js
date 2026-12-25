@@ -176,3 +176,11 @@ test('fill rows are evenly spaced in the file, so no fabric shows between them',
     assert.ok(mid.length > 60 && Math.max(...gaps) < most, `${id} ${angle}: ${mid.length} rows, widest ${Math.max(...gaps).toFixed(3)}`);
   }
 });
+test('thread weight: thinner thread gets closer rows, thicker gets wider, 40 wt is the default', () => {
+  for (const id in S.PRESETS) for (const f in S.FABRICS) {
+    assert.deepEqual(S.preset(id, f), S.preset(id, f, '40'));
+    assert.ok(S.preset(id, f, '60').spacing < S.preset(id, f).spacing && S.preset(id, f).spacing < S.preset(id, f, '30').spacing, id + f);
+  }
+  const n = t => convert(badge, 400, 400, 60, S.preset('quality', 'woven', t)).plan.stats; const a = n('60'), b = n('40'), c = n('30');
+  assert.ok(a.stitches > b.stitches * 1.1 && b.stitches > c.stitches * 1.05, `${a.stitches} ${b.stitches} ${c.stitches}`); assert.ok(a.dense <= 16, 'dense ' + a.dense);
+});
