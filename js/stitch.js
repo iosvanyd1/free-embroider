@@ -1,0 +1,519 @@
+/* Regions -> stitches. All geometry in mm unless a name ends in Px. No DOM. */
+(function (root) {
+'use strict';
+const D = typeof module === 'object' ? require('./dst.js') : root.DST;
+const { ST, JUMP, TRIM, COLOR } = D;
+const hyp = Math.hypot, MAX_STITCH = 7;
+
+/* Exact Euclidean distance to the nearest outside pixel (Felzenszwalb). */
+function edt(m, w, h) {
+  const INF = 1e12, f = new Float64Array(w * h), n = Math.max(w, h);
+  const v = new Int32Array(n), z = new Float64Array(n + 1), g = new Float64Array(n);
+  for (let i = 0; i < f.length; i++) f[i] = m[i] ? INF : 0;
+  const pass = (len, at, step) => {
+    for (let q = 0; q < len; q++) g[q] = f[at + q * step];
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s;
+      while ((s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])) <= z[k] && k > 0) k--;
+      if (s <= z[k]) { v[0] = q; k = 0; z[0] = -INF; z[1] = INF; } else { k++; v[k] = q; z[k] = s; z[k + 1] = INF; }
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; f[at + q * step] = (q - v[k]) ** 2 + g[v[k]]; }
+  };
+  for (let x = 0; x < w; x++) pass(h, x, w);
+  for (let y = 0; y < h; y++) pass(w, y * w, 1);
+  const out = new Float32Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = Math.sqrt(f[i]);
+  return out;
+}
+
+function region(grid, sh, s) {
+  const pad = 2, w = s.x1 - s.x0 + 1 + 2 * pad, h = s.y1 - s.y0 + 1 + 2 * pad, m = new Uint8Array(w * h);
+  for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++)
+    if (sh.id[y * grid.W + x] === s.id) m[(y - s.y0 + pad) * w + x - s.x0 + pad] = 1;
+  const dt = edt(m, w, h), k = grid.ppm; let max = 0;
+  for (const v of dt) if (v > max) max = v;
+  const ox = s.x0 - pad, oy = s.y0 - pad;
+  const depth = (x, y) => {
+    const X = Math.floor(x * k) - ox, Y = Math.floor(y * k) - oy;
+    return X < 0 || Y < 0 || X >= w || Y >= h ? 0 : dt[Y * w + X] / k;
+  };
+  return { m, dt, w, h, k, ox, oy, depth, half: max / k, area: s.n / (k * k), shape: s,
+    mm: (X, Y) => [(X + ox + 0.5) / k, (Y + oy + 0.5) / k] };
+}
+
+/* ---------- small path helpers ---------- */
+const len = p => { let s = 0; for (let i = 1; i < p.length; i++) s += hyp(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return s; };
+function resample(p, step) {
+  const L = len(p), n = Math.max(1, Math.round(L / step)), out = [p[0].slice()]; let i = 1, acc = 0;
+  for (let k = 1; k < n; k++) {
+    const t = L * k / n;
+    for (;;) {
+      const d = hyp(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+      if (acc + d >= t || i === p.length - 1) { const u = d ? Math.min(1, (t - acc) / d) : 0; out.push([p[i - 1][0] + (p[i][0] - p[i - 1][0]) * u, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * u]); break; }
+      acc += d; i++;
+    }
+  }
+  out.push(p[p.length - 1].slice());
+  return out;
+}
+function smooth(p, r, closed) {
+  if (r < 1 || p.length < 3) return p;
+  const n = p.length, c = closed ? n - 1 : n, out = [];
+  for (let i = 0; i < c; i++) {
+    const q = closed ? r : Math.min(r, i, n - 1 - i); let x = 0, y = 0;
+    for (let j = -q; j <= q; j++) { const a = p[closed ? ((i + j) % c + c) % c : i + j]; x += a[0]; y += a[1]; }
+    out.push([x / (2 * q + 1), y / (2 * q + 1)]);
+  }
+  if (closed) out.push(out[0].slice());
+  return out;
+}
+const isLoop = p => p.length > 3 && hyp(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 1e-6;
+function rotateLoop(p, near) {
+  let b = 0, bd = Infinity;
+  for (let i = 0; i < p.length - 1; i++) { const d = hyp(p[i][0] - near[0], p[i][1] - near[1]); if (d < bd) { bd = d; b = i; } }
+  return p.slice(b, -1).concat(p.slice(0, b + 1)).map(q => q.slice());
+}
+/* Running stitches that keep sharp corners. */
+function running(p, step) {
+  const out = [p[0]]; let from = 0;
+  const q = resample(p, 0.25);
+  for (let i = 1; i < q.length; i++) {
+    const a = q[from], d = hyp(q[i][0] - a[0], q[i][1] - a[1]); let bend = 0;
+    if (i + 3 < q.length && i > 3) {
+      const u = [q[i][0] - q[i - 3][0], q[i][1] - q[i - 3][1]], v = [q[i + 3][0] - q[i][0], q[i + 3][1] - q[i][1]];
+      bend = Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]));
+    }
+    let sag = 0;
+    if (d > 0.8) for (let j = from + 1; j < i; j++) sag = Math.max(sag, Math.abs((q[i][0] - a[0]) * (a[1] - q[j][1]) - (a[0] - q[j][0]) * (q[i][1] - a[1])) / d);
+    if (d >= step || sag > 0.1 || (bend > 0.9 && d > 0.9) || i === q.length - 1) { out.push(q[i]); from = i; }
+  }
+  return out;
+}
+const bean = p => { const o = [p[0]]; for (let i = 1; i < p.length; i++) o.push(p[i], p[i - 1], p[i]); return o; };
+
+/* ---------- contours of the distance field ---------- */
+function contours(R, levels) {
+  const { dt, w, h, k } = R, sets = levels.map(() => new Map()), top = levels.length;
+  const lv = levels.map(v => v * k + 0.5), gap = top > 1 ? lv[1] - lv[0] : 1;
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const i = y * w + x, a = dt[i], b = dt[i + 1], c = dt[i + w + 1], d = dt[i + w];
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    if (hi < lv[0] || lo >= lv[top - 1]) continue;
+    for (let q = Math.max(0, Math.floor((lo - lv[0]) / gap)); q < top && lv[q] <= hi; q++) {
+      const t = lv[q]; if (t <= lo) continue;
+      const s = (a >= t ? 1 : 0) | (b >= t ? 2 : 0) | (c >= t ? 4 : 0) | (d >= t ? 8 : 0);
+      if (!s || s === 15) continue;
+      /* edge ids: horizontal 2i, vertical 2i+1; inside kept on one side so loops chain */
+      const E = [2 * i, 2 * (i + 1) + 1, 2 * (i + w), 2 * i + 1];
+      const seg = { 1: [3, 0], 2: [0, 1], 3: [3, 1], 4: [1, 2], 5: [3, 0, 1, 2], 6: [0, 2], 7: [3, 2], 8: [2, 3], 9: [2, 0], 10: [0, 1, 2, 3], 11: [2, 1], 12: [1, 3], 13: [1, 0], 14: [0, 3] }[s];
+      for (let j = 0; j < seg.length; j += 2) sets[q].set(E[seg[j]], E[seg[j + 1]]);
+    }
+  }
+  const pt = (e, t) => {
+    const i = e >> 1, x = i % w, y = (i - x) / w, a = dt[i], b = dt[e & 1 ? i + w : i + 1], u = b === a ? 0.5 : Math.min(1, Math.max(0, (t - a) / (b - a)));
+    return R.mm(x + (e & 1 ? 0 : u), y + (e & 1 ? u : 0));
+  };
+  return sets.map((m, q) => {
+    const out = [];
+    while (m.size) {
+      const s = m.keys().next().value, p = []; let e = s;
+      do { p.push(pt(e, lv[q])); const n = m.get(e); m.delete(e); e = n; } while (e !== undefined && e !== s && m.has(e));
+      if (p.length < 6) continue;
+      p.push(p[0].slice());
+      out.push(smooth(p, Math.max(1, Math.round(k * 0.12)), true));
+    }
+    return out;
+  });
+}
+
+/* ---------- skeleton ---------- */
+function skeleton(R) {
+  const { w, h } = R, m = R.m.slice(); let act = [];
+  for (let i = 0; i < m.length; i++) if (m[i]) act.push(i);
+  const o = [-w, -w + 1, 1, w + 1, w, w - 1, -1, -w - 1];
+  for (let ch = true; ch;) {
+    ch = false;
+    for (let s = 0; s < 2; s++) {
+      const del = [];
+      for (const i of act) {
+        const p = o.map(d => m[i + d]); let b = 0, a = 0;
+        for (let j = 0; j < 8; j++) { b += p[j]; if (!p[j] && p[(j + 1) & 7]) a++; }
+        if (b < 2 || b > 6 || a !== 1) continue;
+        if (s ? (p[0] && p[2] && p[6]) || (p[0] && p[4] && p[6]) : (p[0] && p[2] && p[4]) || (p[2] && p[4] && p[6])) continue;
+        del.push(i);
+      }
+      if (del.length) { ch = true; for (const i of del) m[i] = 0; act = act.filter(i => m[i]); }
+    }
+  }
+  return { m, act, o };
+}
+
+/* Skeleton pixels -> graph {nodes, edges:{a,b,p}} with spurs pruned. */
+function graph(R) {
+  const { m, act, o } = skeleton(R), { w, dt, k } = R;
+  const nb = i => o.map(d => i + d).filter(j => m[j]);
+  const node = new Map(), nodes = [], edges = [];
+  const deg = new Map(act.map(i => [i, nb(i).length]));
+  for (const s of act) {
+    if (node.has(s) || deg.get(s) === 2) continue;
+    const id = nodes.length, px = [s]; node.set(s, id);
+    if (deg.get(s) > 2) for (let q = 0; q < px.length; q++) for (const j of nb(px[q])) if (deg.get(j) > 2 && !node.has(j)) { node.set(j, id); px.push(j); }
+    let x = 0, y = 0, d = 0; for (const i of px) { x += i % w; y += (i / w) | 0; d = Math.max(d, dt[i]); }
+    nodes.push({ p: R.mm(x / px.length, y / px.length), r: d / k, px });
+  }
+  const P = i => R.mm(i % w, (i / w) | 0), used = new Set();
+  nodes.forEach((n, id) => {
+    for (const s of n.px) for (const j of nb(s)) {
+      if (node.get(j) === id || used.has(j)) continue;
+      const path = [n.p]; let prev = s, cur = j;
+      if (node.has(cur)) { if (node.get(cur) > id) edges.push({ a: id, b: node.get(cur), p: [n.p, nodes[node.get(cur)].p] }); continue; }
+      for (;;) {
+        used.add(cur); path.push(P(cur));
+        const ns = nb(cur).filter(q => q !== prev && !used.has(q));
+        const end = ns.find(q => node.has(q) && !(node.get(q) === id && path.length < 4));
+        if (end !== undefined) { edges.push({ a: id, b: node.get(end), p: [...path, nodes[node.get(end)].p] }); break; }
+        const nx = ns.find(q => !node.has(q));
+        if (nx === undefined) { nodes.push({ p: P(cur), r: dt[cur] / k, px: [] }); edges.push({ a: id, b: nodes.length - 1, p: path }); break; }
+        prev = cur; cur = nx;
+      }
+    }
+  });
+  for (const s of act) { /* closed rings without nodes */
+    if (node.has(s) || used.has(s)) continue;
+    const path = [P(s)]; let cur = s; used.add(s);
+    for (;;) { const nx = nb(cur).find(q => !used.has(q) && !node.has(q)); if (nx === undefined) break; used.add(nx); path.push(P(nx)); cur = nx; }
+    if (path.length < 8) continue;
+    path.push(path[0].slice()); nodes.push({ p: path[0], r: 0, px: [] }); edges.push({ a: nodes.length - 1, b: nodes.length - 1, p: path, ring: true });
+  }
+  let E = edges;
+  const degree = () => { const d = nodes.map(() => 0); for (const e of E) { d[e.a]++; d[e.b]++; } return d; };
+  for (;;) {
+    const d = degree(); let pick = null, pl = Infinity;
+    for (const e of E) {
+      if (e.a === e.b) continue;
+      const tip = d[e.a] === 1 ? e.a : d[e.b] === 1 ? e.b : -1, hub = tip === e.a ? e.b : e.a;
+      if (tip < 0 || d[hub] < 3) continue;
+      const L = len(e.p); if (L < nodes[hub].r * 1.35 + 0.25 && L < pl) { pl = L; pick = e; }
+    }
+    if (pick) E = E.filter(e => e !== pick);
+    const d2 = degree(); let merged = false;
+    for (let n = 0; n < nodes.length; n++) {
+      if (d2[n] !== 2) continue;
+      const q = E.filter(e => e.a === n || e.b === n); if (q.length !== 2) continue;
+      const [e, f] = q, p = e.b === n ? e.p : e.p.slice().reverse(), r = f.a === n ? f.p : f.p.slice().reverse();
+      E = E.filter(x => x !== e && x !== f);
+      const a = e.b === n ? e.a : e.b, b = f.a === n ? f.b : f.a;
+      E.push({ a, b, p: p.concat(r.slice(1)), ring: a === b && !E.some(x => x.a === a || x.b === a) });
+      d2[n] = 0; merged = true;
+    }
+    if (!pick && !merged) break;
+  }
+  const d = degree();
+  for (const e of E) {
+    e.p = smooth(resample(e.p, 0.15), Math.max(2, Math.round(Math.min(R.half, 1.5) / 0.15)), e.ring);
+    if (e.ring) continue;
+    /* run free ends out to the shape's edge */
+    for (const end of [0, 1]) {
+      if (d[end ? e.b : e.a] !== 1) continue;
+      if (!end) e.p.reverse();
+      const n = e.p.length, back = e.p[Math.max(0, n - 1 - Math.max(3, Math.round(R.half / 0.15)))], q = e.p[n - 1];
+      const L = hyp(q[0] - back[0], q[1] - back[1]) || 1, u = [(q[0] - back[0]) / L, (q[1] - back[1]) / L];
+      for (let t = 0.15; t < R.half * 2.5; t += 0.15) { const x = [q[0] + u[0] * t, q[1] + u[1] * t]; if (R.depth(x[0], x[1]) <= 0.05) break; e.p.push(x); }
+      if (!end) e.p.reverse();
+    }
+  }
+  return { nodes, edges: E };
+}
+
+/* ---------- satin ---------- */
+/* Zig-zag along p. width(x, y, nx, ny, side) gives the reach on each side. */
+function satin(p, spacing, reach, o) {
+  const c = resample(p, spacing / 2), n = c.length, out = [], loop = isLoop(p);
+  const win = Math.max(2, Math.round((o.look || 0.6) / (spacing / 2)));
+  const last = [null, null]; let flip = 0;
+  for (let i = 0; i < n; i++) {
+    const at = j => loop ? c[((j % (n - 1)) + n - 1) % (n - 1)] : c[Math.min(n - 1, Math.max(0, j))];
+    const a = at(i - win), b = at(i + win), L = hyp(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+    const sd = i & 1, s = sd ? 1 : -1;
+    let r = reach(c[i][0], c[i][1], nx * s, ny * s);
+    let q = [c[i][0] + nx * s * r, c[i][1] + ny * s * r];
+    /* short stitches on the tight side of a bend */
+    if (last[sd] && hyp(q[0] - last[sd][0], q[1] - last[sd][1]) < spacing * 0.45 && r > 0.6) {
+      if (flip++ & 1) { r *= 0.7; q = [c[i][0] + nx * s * r, c[i][1] + ny * s * r]; }
+    }
+    last[sd] = [c[i][0] + nx * s * r, c[i][1] + ny * s * r];
+    if (out.length) {
+      const w = out[out.length - 1], d = hyp(q[0] - w[0], q[1] - w[1]);
+      if (d > MAX_STITCH) { const k = Math.ceil(d / MAX_STITCH), sh = ((i % 4) - 1.5) * 0.08; for (let j = 1; j < k; j++) { const t = j / k + sh; out.push([w[0] + (q[0] - w[0]) * t, w[1] + (q[1] - w[1]) * t]); } }
+    }
+    out.push(q);
+  }
+  return out;
+}
+
+function satinRegion(R, o, from) {
+  const g = graph(R); if (!g.edges.length) return null;
+  const reach = (scale, pull) => (x, y, nx, ny) => {
+    const cap = Math.max(R.depth(x, y) * 1.35 + 0.15, 0.3); let t = 0;
+    while (t < cap && R.depth(x + nx * t, y + ny * t) > 0) t += 0.05;
+    return Math.max(0.4, t * scale + pull);
+  };
+  const adj = g.nodes.map(() => []); for (const e of g.edges) { adj[e.a].push(e); if (e.b !== e.a) adj[e.b].push(e); }
+  const seen = new Set(), done = new Set(), polys = [];
+  const near = n => hyp(g.nodes[n].p[0] - from[0], g.nodes[n].p[1] - from[1]);
+  const order = g.nodes.map((_, i) => i).filter(i => adj[i].length).sort((a, b) => (adj[a].length !== 1) - (adj[b].length !== 1) || near(a) - near(b));
+  for (const s of order) {
+    if (seen.has(s)) continue;
+    const out = [], stack = [{ n: s, back: null }]; seen.add(s);
+    const top = e => satin(e, o.spacing * (R.half < 2 ? 0.88 : 1), reach(1, o.pull), { look: Math.min(1.2, R.half * 0.8) });
+    const under = p => o.underlay && R.half > 1.4 ? satin(p, 2.4, reach(0.62, 0), { look: 0.8 }) : running(p, 2);
+    while (stack.length) {
+      const f = stack[stack.length - 1], e = adj[f.n].find(q => !done.has(q));
+      if (!e) { if (f.back) out.push(...f.back()); stack.pop(); continue; }
+      done.add(e);
+      const p = e.a === f.n ? e.p : e.p.slice().reverse(), to = e.a === f.n ? e.b : e.a, r = p.slice().reverse();
+      out.push(...under(p));
+      if (seen.has(to)) out.push(...top(r)); else { seen.add(to); stack.push({ n: to, back: () => top(r) }); }
+    }
+    polys.push(out);
+  }
+  return polys;
+}
+
+/* ---------- row fill ---------- */
+/* Rows of spans in a rotated frame, split into sections that need no jumps. */
+function sections(R, ang, gap, inset, pull) {
+  const c = Math.cos(ang), s = Math.sin(ang), box = [[0, 0], [R.w, 0], [0, R.h], [R.w, R.h]].map(q => R.mm(q[0], q[1]));
+  const U = box.map(q => q[0] * c + q[1] * s), V = box.map(q => q[1] * c - q[0] * s);
+  const u0 = Math.min(...U), u1 = Math.max(...U), v0 = Math.min(...V), v1 = Math.max(...V), du = 0.8 / R.k, secs = [];
+  let live = [];
+  for (let j = Math.ceil(v0 / gap); j * gap <= v1; j++) {
+    const v = j * gap, row = []; let on = null, u = u0;
+    for (; u <= u1; u += du) {
+      const inn = R.depth(u * c - v * s, u * s + v * c) > inset;
+      if (inn && on === null) on = u; else if (!inn && on !== null) { if (u - on > 0.25) row.push([on - pull, u + pull, j]); on = null; }
+    }
+    const next = [];
+    for (const r of row) {
+      const up = live.filter(q => q.last[0] < r[1] && q.last[1] > r[0] && q.last[2] === j - 1);
+      const one = up.length === 1 && row.filter(q => q[0] < up[0].last[1] && q[1] > up[0].last[0]).length === 1 ? up[0] : null;
+      if (one) { one.rows.push(r); one.last = r; next.push(one); } else { const q = { rows: [r], last: r }; secs.push(q); next.push(q); }
+    }
+    live = next;
+  }
+  return { secs, xy: (u, v) => [u * c - v * s, u * s + v * c] };
+}
+
+const PATTERNS = {
+  tatami: { rows: 4, off: j => (j % 4) * 0.25 },
+  brick: { rows: 2, off: j => (j % 2) * 0.5 },
+  twill: { rows: 8, off: j => (j % 8) / 8 },
+  chevron: { rows: 16, off: j => { const q = j % 16; return (q < 8 ? q : 16 - q) / 8; } },
+  smooth: null /* satin-look rows: penetrations only where a stitch would be too long */
+};
+
+function rowFill(R, o, from) {
+  const { secs, xy } = sections(R, o.angle * Math.PI / 180, o.spacing, o.inset || 0, o.pull);
+  const pat = PATTERNS[o.pattern] === undefined ? PATTERNS.tatami : PATTERNS[o.pattern], L = pat ? o.length : MAX_STITCH - 0.2;
+  const polys = []; let cur = from, left = secs.slice();
+  while (left.length) {
+    let b, bd = Infinity;
+    for (const q of left) for (let k = 0; k < 4; k++) {
+      const r = q.rows[k & 1 ? q.rows.length - 1 : 0], p = xy(r[k >> 1], r[2] * o.spacing), d = hyp(p[0] - cur[0], p[1] - cur[1]);
+      if (d < bd) { bd = d; b = [q, k]; }
+    }
+    const [q, k] = b, rows = k & 1 ? q.rows.slice().reverse() : q.rows; let rev = k >> 1; const out = [];
+    for (const [a, z, j] of rows) {
+      const off = pat ? pat.off(((j % 1e4) + 1e4)) * L : (((j * 7) % 5 + 5) % 5) * 0.2 * L, pts = [a];
+      if (z - a > (pat ? L * 1.2 : L)) for (let u = Math.ceil((a - off) / L) * L + off; u < z - 0.7; u += L) if (u > a + 0.7) pts.push(u);
+      pts.push(z); if (rev) pts.reverse();
+      for (const u of pts) out.push(xy(u, j * o.spacing));
+      rev ^= 1;
+    }
+    polys.push(out); cur = out[out.length - 1]; left = left.filter(x => x !== q);
+  }
+  return polys;
+}
+
+/* ---------- travel inside a shape ---------- */
+function clear(R, a, b) {
+  const n = Math.ceil(hyp(b[0] - a[0], b[1] - a[1]) / 0.2);
+  for (let i = 1; i < n; i++) if (R.depth(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) < 0.12) return false;
+  return true;
+}
+function travel(R, a, b, limit) {
+  const d = hyp(b[0] - a[0], b[1] - a[1]);
+  if (d > limit) return null;
+  if (d < 0.8 || clear(R, a, b)) return [a, b];
+  const g = Math.max(0.5, Math.sqrt(R.w * R.h) / R.k / 250), W = Math.ceil(R.w / R.k / g) + 1, H = Math.ceil(R.h / R.k / g) + 1, [ax, ay] = R.mm(0, 0);
+  const cell = p => { let bi = -1, bd = 9; const cx = Math.round((p[0] - ax) / g), cy = Math.round((p[1] - ay) / g);
+    for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const X = cx + u, Y = cy + v; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const e = hyp(u, v); if (e < bd && ok(X, Y)) { bd = e; bi = Y * W + X; } } return bi; };
+  const ok = (X, Y) => R.depth(ax + X * g, ay + Y * g) > 0.25, s = cell(a), t = cell(b);
+  if (s < 0 || t < 0) return null;
+  const prev = new Int32Array(W * H).fill(-1); prev[s] = s; let q = [s];
+  for (let step = 0; q.length && prev[t] < 0 && step * g < limit * 1.5; step++) {
+    const nx = [];
+    for (const i of q) { const X = i % W, Y = (i - X) / W;
+      for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const x = X + u, y = Y + v, j = y * W + x; if (x < 0 || y < 0 || x >= W || y >= H || prev[j] >= 0 || !ok(x, y)) continue; prev[j] = i; nx.push(j); } }
+    q = nx;
+  }
+  if (prev[t] < 0) return null;
+  const path = [b]; for (let i = t; ; i = prev[i]) { path.push([ax + (i % W) * g, ay + ((i / W) | 0) * g]); if (i === s) break; }
+  path.push(a); path.reverse();
+  const out = [a]; let i = 0;
+  while (i < path.length - 1) { let j = Math.min(path.length - 1, i + 60); while (j > i + 1 && !clear(R, path[i], path[j])) j--; out.push(path[j]); i = j; }
+  return len(out) > limit ? null : out;
+}
+
+/* ---------- one shape ---------- */
+function autoType(R) {
+  const w = R.half * 2;
+  if (w <= 0.75) return 'bean-center';
+  return w <= 7 && R.area / (w * w) > 1.5 ? 'satin' : 'fill';
+}
+
+function nearestFirst(loops, from) {
+  const out = []; let cur = from, left = loops.slice();
+  while (left.length) {
+    let b = 0, bd = Infinity;
+    left.forEach((p, i) => { for (let j = 0; j < p.length; j += 4) { const d = hyp(p[j][0] - cur[0], p[j][1] - cur[1]); if (d < bd) { bd = d; b = i; } } });
+    const p = rotateLoop(left[b], cur); out.push(p); cur = p[p.length - 1]; left.splice(b, 1);
+  }
+  return out;
+}
+
+function stitchShape(R, o, from) {
+  let type = o.type === 'auto' ? autoType(R) : o.type; const groups = [];
+  const add = p => { if (p && p.length) groups.push(...p); };
+  const at = () => groups.length ? groups[groups.length - 1][groups[groups.length - 1].length - 1] : from;
+  const outline = lv => { const l = Math.min(lv, R.half * 0.5); return nearestFirst(contours(R, [l])[0], at()); };
+  const under = inset => {
+    if (!o.underlay || R.half < 0.9) return;
+    if (o.underlay > 1) add(outline(0.6).map(p => running(p, 2.2)));
+    add(rowFill(R, { angle: o.angle + 90, spacing: 2.4 / Math.min(o.underlay, 2), length: 3.5, pattern: 'brick', inset, pull: 0 }, at()));
+    if (o.underlay > 2) add(rowFill(R, { angle: o.angle + 45, spacing: 1.8, length: 3.5, pattern: 'brick', inset, pull: 0 }, at()));
+  };
+  if (type === 'satin' && R.half > 6) type = 'fill';
+  if (type === 'border' && R.half < o.border * 0.75) type = 'satin';
+  if (type === 'satin') { const p = satinRegion(R, o, from); if (p) add(p); else type = 'fill'; }
+  if (type === 'bean-center' || type === 'center') {
+    const g = graph(R);
+    for (const e of g.edges) { let p = e.p; const a = at(); if (e.ring) p = rotateLoop(p, a); else if (hyp(p[0][0] - a[0], p[0][1] - a[1]) > hyp(p[p.length - 1][0] - a[0], p[p.length - 1][1] - a[1])) p = p.slice().reverse(); add([bean(running(p, 1.8))]); }
+    if (!g.edges.length) type = 'fill';
+  }
+  if (type === 'fill' || type === 'border') { 
+    under(0.5);
+    const small = o.type === 'auto' && R.half < 3.4, rows = rowFill(R, small ? { ...o, pattern: 'smooth' } : o, at());
+    rows.forEach((g, i) => { if (i) g.top = true; }); /* travel here would lie on finished stitches */
+    add(rows);
+  }
+  if (type === 'contour') {
+    under(0.5);
+    const lv = []; for (let v = 0.15; v < R.half - 0.1; v += o.spacing) lv.push(v);
+    if (lv.length) add(nearestFirst(contours(R, lv).flat(), at()).map(p => running(p, Math.min(o.length, 2.6))));
+  }
+  const mark = (g, k) => { g[k] = true; return g; }; /* hop: never sew across bare fabric */
+  if (type === 'run') add(outline(0.2).map(p => mark(running(p, 2.2), 'hop')));
+  if (type === 'bean') add(outline(0.25).map(p => mark(bean(running(p, 2.2)), 'hop')));
+  if (type === 'border' || type === 'outline') {
+    const hw = Math.min(o.border / 2, Math.max(0.5, R.half * 0.6));
+    for (const p of outline(hw)) {
+      const q = rotateLoop(p, at());
+      add([mark([...running(q, 2), ...satin(q, o.spacing, () => hw + o.pull, { look: 0.5 })], type === 'outline' ? 'hop' : 'top')]);
+    }
+  }
+  if (!groups.length) add(rowFill(R, { ...o, spacing: Math.min(o.spacing, 0.35) }, from));
+  return { type, groups };
+}
+
+/* ---------- whole design ---------- */
+const FABRICS = {
+  woven: { name: 'Woven cotton, canvas, denim', spacing: 0.40, pull: 0.15, underlay: 1, backing: 'one layer of medium tear-away' },
+  knit: { name: 'T-shirt or jersey knit', spacing: 0.42, pull: 0.30, underlay: 2, backing: 'one layer of cut-away' },
+  sweat: { name: 'Sweatshirt or hoodie', spacing: 0.40, pull: 0.35, underlay: 2, backing: 'one layer of heavy cut-away' },
+  towel: { name: 'Towel, fleece or terry', spacing: 0.38, pull: 0.35, underlay: 3, backing: 'tear-away below, water-soluble film on top' },
+  cap: { name: 'Cap or thick twill', spacing: 0.42, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
+  thin: { name: 'Thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, backing: 'one layer of light no-show mesh' }
+};
+const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2 };
+
+/* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape. */
+function plan(grid, sh, layers, override) {
+  const cmds = [], cx = grid.widthMm / 2, cy = grid.heightMm / 2, objects = [], layerAt = [];
+  let pos = [cx, cy], first = true, thread = null, sewing = false, trims = 0;
+  const put = (p, c) => { cmds.push({ x: Math.round((p[0] - cx) * 10), y: Math.round((p[1] - cy) * 10), c }); pos = p; };
+  const sew = (p, tiny) => {
+    const l = cmds[cmds.length - 1], X = Math.round((p[0] - cx) * 10), Y = Math.round((p[1] - cy) * 10);
+    if (l && l.c === ST) {
+      const d = hyp(X - l.x, Y - l.y);
+      if (d === 0 || (!tiny && d < 2)) return; /* under 0.2 mm; anything higher eats row ends at 45 degrees */
+      if (d > MAX_STITCH * 10) { const a = pos, n = Math.ceil(d / (MAX_STITCH * 10 - 2)); for (let i = 1; i < n; i++) put([a[0] + (p[0] - a[0]) * i / n, a[1] + (p[1] - a[1]) * i / n], ST); }
+    }
+    put(p, ST);
+  };
+  const tie = (p, q) => { /* lock stitches at p toward q */
+    const d = hyp(q[0] - p[0], q[1] - p[1]) || 1, u = [p[0] + (q[0] - p[0]) / d * 0.7, p[1] + (q[1] - p[1]) / d * 0.7];
+    sew(p, 1); sew(u, 1); sew(p, 1); sew(u, 1); sew(p, 1);
+  };
+  let tail = null;
+  const stop = () => { if (sewing) { tie(pos, tail || [pos[0] + 1, pos[1]]); sewing = false; } };
+  const go = (g, R) => {
+    if (!g.length) return;
+    if (sewing) {
+      const d = hyp(g[0][0] - pos[0], g[0][1] - pos[1]);
+      if (d > 0.05) {
+        const t = d <= 1.2 && (!R || d < 0.8) ? [pos, g[0]] : R && travel(R, pos, g[0], g.hop ? 1 : g.top ? 4 : 45);
+        if (t) { for (const p of running(t, 2.5)) sew(p); } else { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; }
+      }
+    }
+    if (!sewing) { put(g[0], JUMP); tie(g[0], g[1] || [g[0][0] + 1, g[0][1]]); sewing = true; }
+    for (let i = 1; i < g.length; i++) sew(g[i]);
+    tail = g[g.length - 2] || null;
+  };
+  for (const la of layers) {
+    let todo = sh.list.filter(s => s.label === la.label).map(s => ({ s, o: { ...la.set, ...(override && override(s) || {}) } })).filter(q => !q.o.off);
+    if (!todo.length) continue;
+    if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; if (!la.color || la.color !== thread) cmds.push({ x: 0, y: 0, c: COLOR }); }
+    first = false; thread = la.color; layerAt.push({ label: la.label, at: cmds.length });
+    while (todo.length) {
+      let b = 0, bd = Infinity;
+      todo.forEach((q, i) => {
+        const s = q.s, k = grid.ppm, dx = Math.max(s.x0 / k - pos[0], 0, pos[0] - s.x1 / k), dy = Math.max(s.y0 / k - pos[1], 0, pos[1] - s.y1 / k), d = hyp(dx, dy);
+        if (d < bd) { bd = d; b = i; }
+      });
+      const { s, o } = todo.splice(b, 1)[0], R = region(grid, sh, s), start = cmds.length;
+      const r = stitchShape(R, o, pos);
+      r.groups.forEach((g, i) => go(g, i ? R : null));
+      objects.push({ id: s.id, label: s.label, type: r.type, from: start, to: cmds.length, width: R.half * 2, area: R.area });
+    }
+  }
+  stop();
+  /* TRIM and COLOR carry the needle's position */
+  let x = 0, y = 0; for (const c of cmds) { if (c.c === TRIM || c.c === COLOR) { c.x = x; c.y = y; } else { x = c.x; y = c.y; } }
+  return { cmds, objects, layerAt, stats: stats(cmds, trims) };
+}
+
+function stats(cmds, trims) {
+  let n = 0, jumps = 0, colors = cmds.length ? 1 : 0, thread = 0, long = 0, px = 0, py = 0, x0 = 0, x1 = 0, y0 = 0, y1 = 0, any = false;
+  const cell = new Map();
+  for (const c of cmds) {
+    if (c.c === COLOR) colors++;
+    if (c.c === JUMP) jumps++;
+    if (c.c === ST) {
+      const d = hyp(c.x - px, c.y - py) / 10; n++; thread += d; if (d > long) long = d;
+      const k = Math.floor(c.x / 10) * 4096 + Math.floor(c.y / 10); cell.set(k, (cell.get(k) || 0) + 1);
+      if (!any) { x0 = x1 = c.x; y0 = y1 = c.y; any = true; }
+      x0 = Math.min(x0, c.x); x1 = Math.max(x1, c.x); y0 = Math.min(y0, c.y); y1 = Math.max(y1, c.y);
+    }
+    px = c.x; py = c.y;
+  }
+  const v = [...cell.values()].sort((a, b) => a - b);
+  return { stitches: n, jumps, trims, colors, longest: long, width: (x1 - x0) / 10, height: (y1 - y0) / 10, box: [x0, y0, x1, y1],
+    threadM: thread * 1.35 / 1000, dense: v.length ? v[Math.floor(v.length * 0.995)] : 0, cell };
+}
+
+const api = { plan, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
+if (typeof module === 'object') module.exports = api; else root.Stitch = api;
+})(typeof self !== 'undefined' ? self : this);

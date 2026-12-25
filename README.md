@@ -1,0 +1,40 @@
+# Free Embroider
+
+Turns PNG, JPG, WebP and SVG artwork into Tajima `.dst` files for embroidery machines such as the Poolin EOC05 and EOC06. It runs in a browser. There is nothing to install and pictures never leave the computer.
+
+## Use
+
+1. Download this repository and open `index.html`.
+2. Drop in a picture. Flat-colour logos and clip art work best; photos do not.
+3. Pick the machine's hoop and the fabric.
+4. Check the preview, change stitch types if needed, and press **Download DST**.
+5. Copy the file to the machine's USB drive. DST files hold no colours, so follow the thread order shown in the app.
+
+Sew a test on scrap fabric first.
+
+## Features
+
+- **Stitch types:** automatic, tatami fill (five patterns), satin column, contour fill, fill with satin edge, satin outline, running outline, triple outline, centre line. Set per colour, or click one shape to change only that shape.
+- **Settings:** angle, row spacing, stitch length, edge width, pull compensation, underlay, with presets for six fabrics.
+- **Preview:** realistic thread, plain stitches, needle density, original artwork, jumps, needle points, and a stitch-out simulator.
+- **Checks:** hoop size, needle density, details too thin to sew, thread changes.
+
+## Limits
+
+- PDF, AI and EPS are not read. Export them as SVG or PNG.
+- SVG files are drawn at high resolution and then traced, so overlapping paths are flattened.
+- The Poolin hoop sizes come from retailer listings. The files have been checked with software, not on a machine.
+
+## Code
+
+| File | Job |
+| --- | --- |
+| `js/trace.js` | picture to flat colour shapes |
+| `js/stitch.js` | shapes to stitches |
+| `js/dst.js` | DST and ZIP writing |
+| `js/preview.js` | drawing stitches |
+| `js/app.js` | the interface |
+
+Run the tests with `npm test` (Node 20 or later).
+
+The stitch engine is original code. It uses well-known digitizing techniques, also found in [Ink/Stitch](https://inkstitch.org) (GPL-3.0), but contains none of its source. The DST record layout was checked against [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT).

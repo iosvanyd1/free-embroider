@@ -1,0 +1,384 @@
+{
+'use strict';
+const $ = id => document.getElementById(id);
+const { FABRICS, DEFAULTS } = Stitch, { ST, COLOR } = DST;
+
+const HOOPS = [
+  { id: 'eoc05-s', name: 'Poolin EOC05, 4 × 4 in', w: 100, h: 100, spm: 700 },
+  { id: 'eoc05-l', name: 'Poolin EOC05, 4 × 9.25 in', w: 100, h: 235, spm: 700 },
+  { id: 'eoc06-s', name: 'Poolin EOC06, 5.5 × 5.5 in', w: 140, h: 140, spm: 860 },
+  { id: 'eoc06-m', name: 'Poolin EOC06, 7.9 × 7.9 in', w: 200, h: 200, spm: 860 },
+  { id: 'eoc06-l', name: 'Poolin EOC06, 7.9 × 11 in', w: 200, h: 280, spm: 860 },
+  { id: 'g57', name: 'Other machine, 5 × 7 in', w: 130, h: 180, spm: 700 },
+  { id: 'g610', name: 'Other machine, 6 × 10 in', w: 160, h: 260, spm: 700 }
+];
+const TYPES = [
+  ['auto', 'Automatic', '<path d="M8 22 18 6l6 10 5-6 7 12"/><circle cx="33" cy="6" r="2"/>', 'Picks satin for lettering and lines, fill for larger shapes.'],
+  ['fill', 'Fill (tatami)', '<path d="M4 5h36M4 11h36M4 17h36M4 23h36" stroke-dasharray="9 3"/>', 'Rows of stitches. Best for areas wider than 7 mm.'],
+  ['satin', 'Satin column', '<path d="M4 23 8 5l3 18 4-18 3 18 4-18 3 18 4-18 3 18 4-18 3 18"/>', 'Glossy side-to-side stitches. Best for lettering, 1 to 7 mm wide. Shapes over 12 mm wide are filled instead.'],
+  ['contour', 'Contour fill', '<ellipse cx="22" cy="14" rx="19" ry="12"/><ellipse cx="22" cy="14" rx="13" ry="8"/><ellipse cx="22" cy="14" rx="7" ry="4"/>', 'Rows follow the outline of the shape.'],
+  ['border', 'Fill + satin edge', '<path d="M10 9h24M10 14h24M10 19h24"/><rect x="4" y="3" width="36" height="22" rx="3" stroke-width="4"/>', 'Filled, with a raised satin border. Good for badges.'],
+  ['outline', 'Satin outline', '<rect x="5" y="4" width="34" height="20" rx="8" stroke-width="5" stroke-dasharray="2 1.4"/>', 'Only the edge, in satin.'],
+  ['run', 'Running outline', '<rect x="5" y="4" width="34" height="20" rx="8" stroke-dasharray="6 3"/>', 'One thin line around the shape.'],
+  ['bean', 'Triple outline', '<rect x="5" y="4" width="34" height="20" rx="8" stroke-width="3" stroke-dasharray="7 2"/>', 'A bolder line, each stitch sewn three times.'],
+  ['center', 'Centre line', '<path d="M5 20c8-18 14 10 34-12" stroke-width="2.6" stroke-dasharray="6 2"/>', 'One triple line down the middle. Best for fine line art.']
+];
+const NAMES = [['Black', '#000000'], ['White', '#ffffff'], ['Grey', '#808080'], ['Silver', '#c4c4c4'], ['Charcoal', '#3a3a3a'], ['Red', '#d8202a'], ['Dark red', '#8b1420'], ['Pink', '#f59ab5'], ['Hot pink', '#e6307f'], ['Orange', '#f0801e'], ['Peach', '#f8c8a4'], ['Yellow', '#f9d830'], ['Gold', '#c8982c'], ['Cream', '#f6ecd0'], ['Brown', '#6f4424'], ['Tan', '#c29a6c'], ['Green', '#2c9440'], ['Dark green', '#14502c'], ['Lime', '#96cc3c'], ['Teal', '#148a8a'], ['Sky blue', '#74bfec'], ['Blue', '#1e5cc0'], ['Navy', '#16264e'], ['Purple', '#6c3498'], ['Lilac', '#b89adc']];
+const SAMPLE = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 200 200"><path fill="#d8202a" d="M100 62C60 38 24 62 30 104c6 40 44 74 70 84 26-10 64-44 70-84 6-42-30-66-70-42z"/><path fill="#2c9440" d="M100 70C84 86 66 84 54 74c12-2 16-8 18-14-14 2-24-4-30-14 18-4 36-2 48 6-2-14-2-26 4-38l12 0c-4 12-4 24-2 38 12-8 34-12 54-6-6 10-16 16-32 14 4 6 10 12 20 14-14 10-32 12-46-4z"/><g fill="#f9d830"><ellipse cx="62" cy="100" rx="4" ry="6.500"/><ellipse cx="88" cy="106" rx="4" ry="6.500"/><ellipse cx="114" cy="106" rx="4" ry="6.500"/><ellipse cx="140" cy="100" rx="4" ry="6.500"/><ellipse cx="74" cy="128" rx="4" ry="6.500"/><ellipse cx="101" cy="132" rx="4" ry="6.500"/><ellipse cx="128" cy="128" rx="4" ry="6.500"/><ellipse cx="88" cy="154" rx="4" ry="6.500"/><ellipse cx="114" cy="154" rx="4" ry="6.500"/></g></svg>';
+
+const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+const threadName = h => { const l = Trace.rgb2lab(...Preview.rgb(h)); let b, bd = Infinity; for (const [n, x] of NAMES) { const q = Trace.rgb2lab(...Preview.rgb(x)), d = (l[0] - q[0]) ** 2 + (l[1] - q[1]) ** 2 + (l[2] - q[2]) ** 2; if (d < bd) { bd = d; b = n; } } return b; };
+
+let S = { w: 90, hoop: 'eoc05-s', fabric: 'woven', fabcol: '#f3f1ea', unit: 'mm', ncol: 0, bg: 'auto', order: null, layers: {}, shapes: [] };
+try { const p = JSON.parse(localStorage.getItem('fe-prefs') || '{}'); for (const k of ['hoop', 'fabric', 'fabcol', 'unit']) if (typeof p[k] === 'string') S[k] = p[k]; } catch {}
+if (!FABRICS[S.fabric]) S.fabric = 'woven';
+let art = null, name = 'strawberry', fileLabel = 'Sample design: strawberry';
+let seg = null, grid = null, sh = null, P = null, segKey = '', gridKey = '';
+let sel = null;             /* {label} or {label, x, y} (x, y are 0..1 across the design) */
+let past = [], future = [], lastTag = '';
+const hoop = () => HOOPS.find(h => h.id === S.hoop) || HOOPS[0];
+
+/* ---------- history ---------- */
+function change(fn, tag) {
+  if (!tag || tag !== lastTag) { past.push(JSON.stringify(S)); if (past.length > 60) past.shift(); }
+  lastTag = tag || ''; future = []; fn(); refresh(tag ? 160 : 0);
+}
+function step(from, to) {
+  if (!from.length) return;
+  to.push(JSON.stringify(S)); S = JSON.parse(from.pop()); lastTag = ''; sel = null; refresh(0);
+}
+
+/* ---------- pipeline ---------- */
+let timer = 0;
+function refresh(wait) {
+  $('undo').disabled = !past.length; $('redo').disabled = !future.length;
+  try { localStorage.setItem('fe-prefs', JSON.stringify({ hoop: S.hoop, fabric: S.fabric, fabcol: S.fabcol, unit: S.unit })); } catch {}
+  clearTimeout(timer);
+  timer = setTimeout(() => { busy('Working out the stitches…'); setTimeout(() => { try { build(); busy(''); } catch (e) { console.error(e); busy('That picture could not be converted. Try fewer colours or a simpler picture.'); } }, 20); }, wait || 0);
+}
+function busy(t) { const b = $('busy'); b.textContent = ''; if (t) { const s = document.createElement('span'); s.textContent = t; b.append(s); } }
+
+const settings = (label, i) => {
+  const f = FABRICS[S.fabric];
+  return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, angle: i % 2 ? 135 : 45, ...(S.layers[label] || {}).set };
+};
+const colorOf = l => (S.layers[l] || {}).color || hex(seg.colors[l]);
+const isOn = l => { const q = S.layers[l] || {}; return q.on === undefined ? l !== seg.enclosed : q.on; };
+function shapeAt(label, x, y) {
+  const X = Math.min(grid.W - 1, Math.max(0, Math.floor(x * grid.W))), Y = Math.min(grid.H - 1, Math.max(0, Math.floor(y * grid.H))), id = sh.id[Y * grid.W + X];
+  return id >= 0 && (label === null || sh.list[id].label === label) ? sh.list[id] : null;
+}
+
+function build() {
+  if (!art) return;
+  const k1 = [art.key, S.ncol, S.bg].join();
+  if (k1 !== segKey) { seg = Trace.segment(art.data, art.w, art.h, { colors: S.ncol, background: S.bg }); segKey = k1; gridKey = ''; }
+  const k2 = k1 + S.w;
+  if (k2 !== gridKey) {
+    grid = Trace.toGrid(seg, art.w, art.h, S.w);
+    if (!grid) { P = null; draw(); busy('Nothing to stitch. Set Background to "Stitch it" or open another picture.'); throw new Error('empty design'); }
+    sh = Trace.shapes(grid, 0.6); gridKey = k2;
+  }
+  const area = {}; for (const s of sh.list) area[s.label] = (area[s.label] || 0) + s.n;
+  const have = Object.keys(area).map(Number).sort((a, b) => area[b] - area[a]);
+  const order = (S.order || []).filter(l => have.includes(l)); for (const l of have) if (!order.includes(l)) order.push(l);
+  S.order = order;
+  if (!sel || !order.includes(sel.label)) sel = { label: order.find(isOn) ?? order[0] };
+  const special = new Map();
+  for (const q of S.shapes) { const s = shapeAt(q.label, q.x, q.y); if (s) special.set(s.id, q.set); }
+  const layers = order.filter(isOn).map(l => ({ label: l, color: colorOf(l), set: settings(l, order.indexOf(l)) }));
+  const atEnd = !P || pos >= P.cmds.length;
+  P = Stitch.plan(grid, sh, layers, s => special.get(s.id));
+  P.colorAt = P.layerAt.map(q => ({ at: q.at, hex: colorOf(q.label), label: q.label }));
+  if (!P.colorAt.length) P.colorAt = [{ at: 0, hex: '#000000' }];
+  P.per = {}; P.colorAt.forEach((q, i) => { const end = i + 1 < P.colorAt.length ? P.colorAt[i + 1].at : P.cmds.length; let n = 0; for (let j = q.at; j < end; j++) if (P.cmds[j].c === ST) n++; P.per[q.label] = n; });
+  let n = 0; P.nth = Uint32Array.from(P.cmds, c => (n += c.c === ST));
+  stop(); pos = atEnd ? P.cmds.length : Math.min(pos, P.cmds.length);
+  buf.key = ''; panel(); draw();
+}
+
+/* ---------- artwork in ---------- */
+let artN = 0;
+function setArt(img, w, h, label) {
+  const k = Math.min(1200 / Math.max(w, h), Math.max(1, 600 / Math.max(w, h))), c = document.createElement('canvas');
+  c.width = Math.max(8, Math.round(w * k)); c.height = Math.max(8, Math.round(h * k));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+  art = { data: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, canvas: c, key: ++artN };
+  fileLabel = label; $('fname').textContent = label;
+}
+const load = url => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+async function loadSvg(text) {
+  const d = new DOMParser().parseFromString(text, 'image/svg+xml'), e = d.documentElement;
+  if (e.nodeName.toLowerCase() !== 'svg') throw new Error('not svg');
+  const vb = (e.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number), W = e.getAttribute('width') || '', H = e.getAttribute('height') || '';
+  let w = vb.length === 4 ? vb[2] : parseFloat(W), h = vb.length === 4 ? vb[3] : parseFloat(H);
+  if (!(w > 0 && h > 0)) { w = 300; h = 300; }
+  if (vb.length !== 4) e.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const k = 1200 / Math.max(w, h); e.setAttribute('width', w * k); e.setAttribute('height', h * k);
+  const img = await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(e)));
+  return [img, w * k, h * k];
+}
+async function openFile(f) {
+  if (!f) return;
+  busy('Opening the picture…');
+  try {
+    if (/svg/.test(f.type) || /\.svg$/i.test(f.name)) { const [i, w, h] = await loadSvg(await f.text()); setArt(i, w, h, f.name); }
+    else { const u = URL.createObjectURL(f), i = await load(u); setArt(i, i.naturalWidth, i.naturalHeight, f.name); URL.revokeObjectURL(u); }
+  } catch { busy(`${f.name} could not be opened. Use a PNG, JPG, WebP or SVG file.`); return; }
+  name = f.name.replace(/\.[^.]+$/, ''); past = []; future = []; sel = null;
+  S = { ...S, order: null, layers: {}, shapes: [], ncol: 0, bg: 'auto' };
+  fitHoop(); pos = Infinity; view.fit = true; refresh(0);
+}
+function ratio() { /* height / width of the design without its background */
+  const s = Trace.segment(art.data, art.w, art.h, { colors: S.ncol, background: S.bg });
+  seg = s; segKey = [art.key, S.ncol, S.bg].join(); gridKey = '';
+  let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; for (let y = 0; y < art.h; y++) for (let x = 0; x < art.w; x++) if (s.lab[y * art.w + x] !== Trace.BG) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? 1 : (y1 - y0 + 1) / (x1 - x0 + 1);
+}
+function fitHoop() { const h = hoop(), r = ratio(); S.w = Math.max(5, Math.floor(Math.min(h.w - 6, (h.h - 6) / r))); }
+
+/* ---------- drawing ---------- */
+const cv = $('view'), ctx = cv.getContext('2d'), buf = { c: document.createElement('canvas'), key: '', n: 0 };
+const view = { s: 0.5, x: 0, y: 0, fit: true }; /* s = css px per 0.1 mm */
+let mode = 'real', pos = Infinity, playing = 0, settle = 0, tile = { hex: '', c: null };
+const dpr = () => Math.min(2, window.devicePixelRatio || 1);
+function fitView() {
+  const h = hoop(), top = 112, W = cv.clientWidth, H = cv.clientHeight, m = 24;
+  view.s = Math.max(0.05, Math.min((W - 2 * m) / (h.w * 10 + 120), (H - top - m) / (h.h * 10 + 120)));
+  view.x = W / 2; view.y = top + (H - top - m) / 2;
+}
+let queued = false;
+function draw(moving) {
+  if (moving) { clearTimeout(settle); settle = setTimeout(() => draw(), 140); buf.hold = true; } else buf.hold = false;
+  if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); }
+}
+function paint() {
+  const d = dpr(), W = cv.clientWidth, H = cv.clientHeight;
+  if (!W || !H) return;
+  if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+  if (view.fit) fitView();
+  const g = ctx, h = hoop(), v = { s: view.s * d, x: view.x * d, y: view.y * d }, hw = h.w * 5 * v.s, hh = h.h * 5 * v.s;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height);
+  if (tile.hex !== S.fabcol) tile = { hex: S.fabcol, c: Preview.fabric(S.fabcol) };
+  const rr = (k, r) => { g.beginPath(); g.roundRect(v.x - hw - k, v.y - hh - k, 2 * (hw + k), 2 * (hh + k), r); };
+  const showH = $('showHoop').checked, ring = 46 * v.s, rad = Math.min(hw, hh) * 0.28;
+  const cloth = g.createPattern(tile.c, 'repeat'); cloth.setTransform(new DOMMatrix([d, 0, 0, d, v.x % (8 * d), v.y % (8 * d)]));
+  if (showH) {
+    rr(ring + 5 * v.s, rad + ring); g.fillStyle = '#0003'; g.save(); g.translate(0, 10 * v.s); g.fill(); g.restore();
+    rr(ring, rad + ring); g.fillStyle = '#e9b872'; g.fill();
+    rr(ring * 0.5, rad + ring * 0.5); g.strokeStyle = '#b87f3d'; g.lineWidth = Math.max(1, 5 * v.s); g.stroke();
+    g.fillStyle = '#c9cfd2'; g.fillRect(v.x - 40 * v.s, v.y - hh - ring - 34 * v.s, 80 * v.s, 44 * v.s); g.fillStyle = '#8d979c'; g.fillRect(v.x - 62 * v.s, v.y - hh - ring - 22 * v.s, 124 * v.s, 14 * v.s);
+    rr(0, rad); g.fillStyle = cloth; g.fill(); g.strokeStyle = '#0004'; g.lineWidth = 1.5 * d; g.stroke();
+    g.setLineDash([5 * d, 5 * d]); g.strokeStyle = '#8888'; g.lineWidth = d; g.strokeRect(v.x - hw, v.y - hh, 2 * hw, 2 * hh);
+    g.beginPath(); g.moveTo(v.x - 30 * v.s, v.y); g.lineTo(v.x + 30 * v.s, v.y); g.moveTo(v.x, v.y - 30 * v.s); g.lineTo(v.x, v.y + 30 * v.s); g.stroke(); g.setLineDash([]);
+  } else { g.fillStyle = cloth; g.fillRect(0, 0, cv.width, cv.height); }
+  if (!P) return;
+  const n = Math.min(pos, P.cmds.length);
+  if (mode === 'art') {
+    const [cx, cy, cw, ch] = grid.crop, w = grid.widthMm * 10 * v.s, hgt = grid.heightMm * 10 * v.s; g.imageSmoothingEnabled = true;
+    g.drawImage(art.canvas, cx, cy, cw, ch, v.x - w / 2, v.y - hgt / 2, w, hgt);
+  } else if (mode === 'heat') Preview.heat(g, P.stats.cell, v);
+  else {
+    const o = { mode, jumps: $('showJump').checked, needle: $('showNeedle').checked }, key = [v.s, v.x, v.y, cv.width, cv.height, mode, o.jumps, o.needle].join();
+    if (buf.key && buf.key !== key && buf.hold) { /* moving: reuse the last picture until the view settles */
+      const b = buf.v, k = v.s / b.s; g.drawImage(buf.c, v.x - b.x * k, v.y - b.y * k, buf.c.width * k, buf.c.height * k);
+    } else {
+      const bg = buf.c.getContext('2d');
+      if (buf.key !== key || n < buf.n) { buf.c.width = cv.width; buf.c.height = cv.height; buf.key = key; buf.v = v; buf.n = 0; }
+      if (n > buf.n) { Preview.stitches(bg, P.cmds, buf.n, n, P.colorAt, v, o); buf.n = n; }
+      g.drawImage(buf.c, 0, 0);
+    }
+    if (n < P.cmds.length && n > 0) { const c = P.cmds[n - 1], x = c.x * v.s + v.x, y = c.y * v.s + v.y; g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 1.5 * d; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 4 * d, y - 12 * d); g.lineTo(x - 4 * d, y - 40 * d); g.lineTo(x + 4 * d, y - 40 * d); g.lineTo(x + 4 * d, y - 12 * d); g.closePath(); g.fill(); g.stroke(); }
+  }
+  if (sel && sel.x !== undefined) {
+    const s = shapeAt(sel.label, sel.x, sel.y);
+    if (s) { const k = 10 / grid.ppm * v.s, x = v.x - grid.W / 2 * k + s.x0 * k, y = v.y - grid.H / 2 * k + s.y0 * k, p = 6 * d; g.lineWidth = 2 * d; for (const [c, q] of [['#fff', 0], ['#d93a22', 6 * d]]) { g.strokeStyle = c; g.setLineDash([6 * d, 6 * d]); g.lineDashOffset = q; g.strokeRect(x - p, y - p, (s.x1 - s.x0 + 1) * k + 2 * p, (s.y1 - s.y0 + 1) * k + 2 * p); } g.setLineDash([]); g.lineDashOffset = 0; }
+  }
+  $('scrub').value = n;
+  $('count').textContent = `${(n ? P.nth[n - 1] : 0).toLocaleString()} of ${P.stats.stitches.toLocaleString()} stitches`;
+}
+
+/* ---------- simulator ---------- */
+function stop() { cancelAnimationFrame(playing); playing = 0; $('play').textContent = 'Play'; }
+function play() {
+  if (playing) return stop();
+  if (!P || !P.cmds.length) return;
+  if (mode === 'heat' || mode === 'art') setMode('real');
+  if (pos >= P.cmds.length) pos = 0;
+  $('play').textContent = 'Pause'; let t0 = performance.now(), acc = pos;
+  const tick = t => { acc += (t - t0) / 60000 * +$('speed').value; t0 = t; pos = Math.min(P.cmds.length, Math.floor(acc)); draw(); if (pos >= P.cmds.length) stop(); else playing = requestAnimationFrame(tick); };
+  playing = requestAnimationFrame(tick);
+}
+function hopColor(dir) {
+  if (!P) return; stop(); const n = Math.min(pos, P.cmds.length), at = [...P.colorAt.map(c => c.at), P.cmds.length];
+  pos = dir > 0 ? at.find(a => a > n) ?? P.cmds.length : at.filter(a => a < n).pop() ?? 0; draw();
+}
+function setMode(m) { mode = m; for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === m); $('key').hidden = m !== 'heat'; $('shows').hidden = m === 'heat'; draw(); }
+
+/* ---------- panel ---------- */
+const el = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const k in a) k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'list' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids); return e; };
+const show = mm => S.unit === 'in' ? +(mm / 25.4).toFixed(2) : +mm.toFixed(1), unit = v => S.unit === 'in' ? v * 25.4 : v;
+const size = mm => `${show(mm)} ${S.unit}`;
+const shapeSet = () => sel.x === undefined ? null : S.shapes.find(q => { const a = shapeAt(q.label, q.x, q.y), b = shapeAt(sel.label, sel.x, sel.y); return a && b && a.id === b.id; });
+function edit(k, v, tag) {
+  const label = sel.label, live = sel;
+  change(() => {
+    if (live.x === undefined) { const q = S.layers[label] = S.layers[label] || {}; q.set = { ...q.set, [k]: v }; }
+    else { let q = shapeSet(); if (!q) S.shapes.push(q = { ...live, set: {} }); q.set = { ...q.set, [k]: v }; }
+  }, tag && tag + label + (live.x || ''));
+}
+
+function panel() {
+  $('fabric').value = S.fabric; $('fabcol').value = S.fabcol; $('hoop').value = S.hoop; $('unit').value = S.unit; $('ncol').value = S.ncol; $('bg').value = S.bg;
+  for (const i of ['width', 'height']) { $(i).step = S.unit === 'in' ? 0.05 : 1; $(i).min = S.unit === 'in' ? 0.2 : 5; }
+  if (document.activeElement !== $('width')) $('width').value = show(grid.widthMm);
+  if (document.activeElement !== $('height')) $('height').value = show(grid.heightMm);
+  $('backing').textContent = `Use ${FABRICS[S.fabric].backing}.`;
+
+  const keep = document.activeElement && document.activeElement.id;
+  $('layers').replaceChildren(...S.order.map((l, i) => {
+    const on = isOn(l), c = colorOf(l), nm = l === seg.enclosed && !(S.layers[l] || {}).color ? 'Enclosed background' : threadName(c), set = settings(l, i);
+    const move = d => change(() => { const o = S.order; [o[i], o[i + d]] = [o[i + d], o[i]]; });
+    return el('li', { className: (sel.label === l ? 'on ' : '') + (on ? '' : 'off') },
+      el('input', { type: 'color', id: 'c' + l, value: c, 'aria-label': `Thread colour ${i + 1}`, onchange: e => change(() => { S.layers[l] = { ...S.layers[l], color: e.target.value }; }) }),
+      el('button', { className: 'pick', id: 'p' + l, onclick: () => { sel = { label: l }; panel(); draw(); } }, nm, el('small', {}, on ? `${TYPES.find(t => t[0] === set.type)[1]}, ${(P.per[l] || 0).toLocaleString()} stitches` : 'Not stitched')),
+      el('input', { type: 'checkbox', id: 'k' + l, checked: on, title: 'Stitch this colour', 'aria-label': `Stitch ${nm}`, onchange: e => change(() => { S.layers[l] = { ...S.layers[l], on: e.target.checked }; }) }),
+      el('button', { className: 'mv', id: 'u' + l, disabled: !i, title: 'Sew earlier', 'aria-label': `Sew ${nm} earlier`, onclick: () => move(-1) }, '↑'),
+      el('button', { className: 'mv', id: 'd' + l, disabled: i === S.order.length - 1, title: 'Sew later', 'aria-label': `Sew ${nm} later`, onclick: () => move(1) }, '↓'));
+  }));
+
+  const one = sel.x !== undefined && shapeAt(sel.label, sel.x, sel.y), q = one && shapeSet(), set = { ...settings(sel.label, S.order.indexOf(sel.label)), ...(q ? q.set : {}) };
+  const made = one && P.objects.find(o => o.id === one.id), nm = threadName(colorOf(sel.label)), t = TYPES.find(x => x[0] === set.type);
+  $('scope').textContent = one ? `Stitches: one ${nm.toLowerCase()} shape` : `Stitches: all ${nm.toLowerCase()}`;
+  $('scopeNote').textContent = (one ? '' : 'Click a shape in the preview to change just that one. ') + t[3];
+  $('types').replaceChildren(...TYPES.map(([id, n, svg]) => { const b = el('button', { id: 't-' + id, 'aria-pressed': set.type === id, onclick: () => edit('type', id) }); b.innerHTML = `<svg viewBox="0 0 44 28" aria-hidden="true">${svg}</svg>`; b.append(n); return b; }));
+  const eff = made ? made.type : set.type, has = (...a) => set.type === 'auto' && !made || a.includes(eff), rows = [];
+  const slide = (k, n, a, b, st, f) => rows.push(el('label', {}, el('span', { className: 'val' }, n, el('b', {}, f(set[k]))), el('input', { type: 'range', id: 'o-' + k, min: a, max: b, step: st, value: set[k], oninput: e => { e.target.previousSibling.lastChild.textContent = f(+e.target.value); edit(k, +e.target.value, k); } })));
+  const pick = (k, n, list) => { const s = el('select', { id: 'o-' + k, onchange: e => edit(k, isNaN(+e.target.value) ? e.target.value : +e.target.value) }, ...list.map(([v, x]) => el('option', { value: v }, x))); s.value = set[k]; rows.push(el('label', {}, n, s)); };
+  if (has('fill', 'border')) pick('pattern', 'Fill pattern', [['tatami', 'Tatami (standard)'], ['brick', 'Brick'], ['twill', 'Twill diagonal'], ['chevron', 'Chevron'], ['smooth', 'Smooth, long stitches']]);
+  if (has('fill', 'border')) slide('angle', 'Stitch angle', 0, 175, 5, v => v + '°');
+  if (has('fill', 'border', 'satin', 'contour', 'outline')) slide('spacing', 'Row spacing (lower is denser)', 0.3, 1.5, 0.02, v => v.toFixed(2) + ' mm');
+  if (has('fill', 'border', 'contour')) slide('length', 'Stitch length', 1.5, 6, 0.1, v => v.toFixed(1) + ' mm');
+  if (has('border', 'outline')) slide('border', 'Edge width', 1, 6, 0.1, v => v.toFixed(1) + ' mm');
+  if (has('fill', 'border', 'satin', 'outline')) slide('pull', 'Pull compensation', 0, 0.8, 0.05, v => v.toFixed(2) + ' mm');
+  if (has('fill', 'border', 'satin', 'contour')) pick('underlay', 'Underlay', [[0, 'None'], [1, 'Light'], [2, 'Medium, with edge run'], [3, 'Heavy, for stretchy or fluffy fabric']]);
+  /* keep a slider alive while it is being dragged */
+  if (!(document.activeElement && document.activeElement.type === 'range' && $('opts').contains(document.activeElement))) $('opts').replaceChildren(...rows);
+  $('omit').hidden = $('whole').hidden = !one; $('omit').textContent = set.off ? 'Stitch this shape' : 'Leave out this shape';
+  $('reset').disabled = one ? !q : !Object.keys((S.layers[sel.label] || {}).set || {}).length;
+  if (keep && $(keep) && document.activeElement !== $(keep)) $(keep).focus({ preventScroll: true });
+
+  const s = P.stats, h = hoop(), min = s.stitches / (h.spm * 0.7) + Math.max(0, s.colors - 1) * 1.5 + s.trims * 0.1;
+  $('facts').replaceChildren(...[['Sewn size', `${show(s.width)} × ${show(s.height)} ${S.unit}`], ['Stitches', s.stitches.toLocaleString()], ['Time, about', min < 60 ? `${Math.max(1, Math.round(min))} min` : `${Math.floor(min / 60)} h ${Math.round(min % 60)} min`], ['Threads', s.colors], ['Trims', s.trims], ['Top thread', `${s.threadM.toFixed(1)} m`]].map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, String(b)))));
+  const C = [], over = Math.max(-s.box[0], s.box[2]) > h.w * 5 || Math.max(-s.box[1], s.box[3]) > h.h * 5;
+  const say = (bad, good, text) => C.push(bad ? [good === null ? 'tip' : 'bad', text] : good ? ['', good] : null);
+  say(!s.stitches, '', 'Nothing is switched on to stitch.');
+  say(over, `Fits the ${size(h.w)} × ${size(h.h)} hoop.`, `Larger than the ${size(h.w)} × ${size(h.h)} hoop. Press Fit to hoop.`);
+  say(s.dense > 14, 'Density is safe for the needle.', `Up to ${s.dense} needle holes in one square mm. Raise the row spacing or use lighter underlay; see the Density view.`);
+  const thin = P.objects.filter(o => o.width < 0.8).length;
+  say(thin, 'No details too thin to sew.', `${thin} ${thin === 1 ? 'detail is' : 'details are'} under 0.8 mm wide and may look rough. Make the design larger or remove them.`);
+  if (P.objects.length > 350) say(true, null, `${P.objects.length} separate shapes. This looks like a photo or shaded picture; try fewer colours.`);
+  if (s.colors > 8) say(true, null, `${s.colors} threads means ${s.colors - 1} thread changes by hand on a single-needle machine.`);
+  if (S.order.includes(seg.enclosed) && !isOn(seg.enclosed)) say(true, null, 'Background colour inside the design is left as bare fabric. Tick "Enclosed background" to stitch it.');
+  $('checks').replaceChildren(...C.filter(Boolean).map(([c, t2]) => el('li', { className: c }, t2)));
+
+  const tot = P.cmds.length || 1; $('scrub').max = P.cmds.length;
+  $('bands').replaceChildren(...P.colorAt.map((c, i) => { const b = el('div'); b.style.background = c.hex; b.style.width = ((i + 1 < P.colorAt.length ? P.colorAt[i + 1].at : tot) - c.at) / tot * 100 + '%'; return b; }));
+  $('save').disabled = !s.stitches;
+}
+
+/* ---------- save ---------- */
+function threadList() {
+  const h = hoop(), s = P.stats, seq = []; P.colorAt.forEach(c => { const l = seq[seq.length - 1]; if (l && l.hex === c.hex) l.n += P.per[c.label]; else seq.push({ hex: c.hex, n: P.per[c.label] }); });
+  return [`${name}: thread order`, '', ...seq.map((c, i) => `${i + 1}. ${threadName(c.hex)} (${c.hex})  ${c.n} stitches`), '',
+    `Size: ${(s.width).toFixed(1)} x ${(s.height).toFixed(1)} mm`, `Hoop: ${h.name}`, `Fabric: ${FABRICS[S.fabric].name}. Use ${FABRICS[S.fabric].backing}.`, `Stitches: ${s.stitches}`, '',
+    'DST files hold no colours, so the machine screen may show different ones.', 'Follow this list when it stops for a thread change.', ''].join('\r\n');
+}
+async function picture() {
+  const s = P.stats, k = Math.min(1400 / Math.max(s.width, s.height, 1), 24) / 10, c = document.createElement('canvas'); c.width = s.width * 10 * k + 60; c.height = s.height * 10 * k + 60;
+  const g = c.getContext('2d'); g.fillStyle = S.fabcol; g.fillRect(0, 0, c.width, c.height);
+  Preview.stitches(g, P.cmds, 0, P.cmds.length, P.colorAt, { s: k, x: 30 - s.box[0] * k, y: 30 - s.box[1] * k }, { mode: 'real' });
+  return new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
+}
+let hosted = null; /* set when claude.ai provides its own way to save files */
+async function save() {
+  if (!P || !P.stats.stitches) return;
+  const base = name.normalize('NFD').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'design', dst = DST.write(P.cmds, base);
+  if (!hosted) { const a = el('a', { href: URL.createObjectURL(new Blob([dst], { type: 'application/octet-stream' })), download: base + '.dst' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
+  try { await hosted.save({ filename: base + '-embroidery.zip', data: DST.zip([{ name: base + '.dst', data: dst }, { name: base + '-threads.txt', data: threadList() }, { name: base + '-preview.png', data: await picture() }]) }); busy(''); }
+  catch (e) { if (e.code !== 'declined') busy('The file could not be saved here. Open this page in a computer browser and try again.'); }
+}
+
+/* ---------- wiring ---------- */
+for (const h of HOOPS) $('hoop').append(el('option', { value: h.id }, h.name));
+for (const k in FABRICS) $('fabric').append(el('option', { value: k }, FABRICS[k].name));
+$('ncol').append(el('option', { value: 0 }, 'Automatic')); for (let i = 1; i <= 15; i++) $('ncol').append(el('option', { value: i }, i));
+$('open').onclick = () => $('file').click();
+$('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+$('save').onclick = save;
+$('undo').onclick = () => step(past, future); $('redo').onclick = () => step(future, past);
+$('hoop').onchange = e => { view.fit = true; change(() => { S.hoop = e.target.value; }); };
+$('fabric').onchange = e => change(() => { S.fabric = e.target.value; });
+$('fabcol').onchange = e => change(() => { S.fabcol = e.target.value; });
+$('unit').onchange = e => { S.unit = e.target.value; refresh(0); };
+$('width').onchange = e => { const v = unit(+e.target.value); e.target.blur(); if (v >= 5 && v <= 400) change(() => { S.w = v; }); else panel(); };
+$('height').onchange = e => { const v = unit(+e.target.value); e.target.blur(); if (v >= 5 && v <= 400) change(() => { S.w = v * grid.widthMm / grid.heightMm; }); else panel(); };
+$('fit').onclick = () => change(fitHoop);
+const recolour = f => change(() => { f(); S.order = null; S.layers = {}; S.shapes = []; sel = null; });
+$('ncol').onchange = e => recolour(() => { S.ncol = +e.target.value; });
+$('bg').onchange = e => recolour(() => { S.bg = e.target.value; });
+$('reset').onclick = () => change(() => { if (sel.x === undefined) S.layers[sel.label].set = {}; else { const q = shapeSet(); S.shapes = S.shapes.filter(x => x !== q); } });
+$('omit').onclick = () => { const q = shapeSet(); edit('off', !(q && q.set.off)); };
+$('whole').onclick = () => { sel = { label: sel.label }; panel(); draw(); };
+$('modes').onclick = e => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); };
+for (const i of ['showHoop', 'showJump', 'showNeedle']) $(i).onchange = () => draw();
+$('play').onclick = play; $('prevc').onclick = () => hopColor(-1); $('nextc').onclick = () => hopColor(1);
+$('scrub').oninput = e => { stop(); if (mode === 'heat' || mode === 'art') setMode('real'); pos = +e.target.value; draw(); };
+
+const zoomAt = (k, x, y) => { const s = Math.min(8, Math.max(0.04, view.s * k)), q = s / view.s; view.fit = false; view.x = x - (x - view.x) * q; view.y = y - (y - view.y) * q; view.s = s; draw(true); };
+$('zin').onclick = () => zoomAt(1.5, cv.clientWidth / 2, cv.clientHeight / 2); $('zout').onclick = () => zoomAt(1 / 1.5, cv.clientWidth / 2, cv.clientHeight / 2);
+$('zfit').onclick = () => { view.fit = true; draw(); };
+cv.addEventListener('wheel', e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+const touch = new Map(); let moved = 0;
+cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); if (!touch.size) moved = 0; touch.set(e.pointerId, [e.clientX, e.clientY]); };
+cv.onpointermove = e => {
+  const a = touch.get(e.pointerId); if (!a) return;
+  const b = [e.clientX, e.clientY], o = [...touch].find(([i]) => i !== e.pointerId); moved += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (moved > 5) { view.fit = false; const r = cv.getBoundingClientRect();
+    if (o) { const c = o[1], k = Math.hypot(b[0] - c[0], b[1] - c[1]) / (Math.hypot(a[0] - c[0], a[1] - c[1]) || 1); zoomAt(k, (b[0] + c[0]) / 2 - r.left, (b[1] + c[1]) / 2 - r.top); }
+    else { view.x += b[0] - a[0]; view.y += b[1] - a[1]; draw(true); } }
+  touch.set(e.pointerId, b);
+};
+cv.onpointercancel = e => touch.delete(e.pointerId);
+cv.onpointerup = e => {
+  touch.delete(e.pointerId); if (moved > 5 || !grid || !P) return;
+  const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left - view.x) / view.s / 10 + grid.widthMm / 2) / grid.widthMm, y = ((e.clientY - r.top - view.y) / view.s / 10 + grid.heightMm / 2) / grid.heightMm;
+  const s = x >= 0 && y >= 0 && x < 1 && y < 1 && shapeAt(null, x, y);
+  sel = s ? { label: s.label, x, y } : { label: sel.label }; panel(); draw();
+};
+cv.onkeydown = e => { const m = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[e.key]; if (m) { e.preventDefault(); view.fit = false; view.x += m[0]; view.y += m[1]; draw(true); } else if (e.key === '+' || e.key === '=') $('zin').click(); else if (e.key === '-') $('zout').click(); else if (e.key === ' ') { e.preventDefault(); play(); } };
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? step(future, past) : step(past, future); } });
+let over = 0;
+addEventListener('dragenter', e => { e.preventDefault(); over++; $('drop').hidden = false; });
+addEventListener('dragleave', () => { if (--over <= 0) { over = 0; $('drop').hidden = true; } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); over = 0; $('drop').hidden = true; openFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) openFile(f); });
+const sized = new ResizeObserver(() => draw()); sized.observe(cv);
+
+/* ---------- start ---------- */
+async function start(saved) {
+  try {
+    if (saved && saved.art) { const i = await load(saved.art); setArt(i, i.naturalWidth, i.naturalHeight, saved.fileLabel); name = saved.name; S = saved.S; }
+    else { const [i, w, h] = await loadSvg(SAMPLE); setArt(i, w, h, fileLabel); fitHoop(); }
+  } catch (e) { console.error(e); }
+  refresh(0);
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ S, name, fileLabel, art: art && art.canvas.toDataURL('image/png') }));
+if (hot?.ready) hot.ready(start); else start(hot?.data);
+if (window.claude?.use) {
+  $('save').textContent = 'Download ZIP with DST';
+  window.claude.use('downloads').then(d => { hosted = d; if (!d) { $('save').disabled = true; busy('Saving files is not available in this view.'); } });
+}
+}

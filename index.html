@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Free Embroider</title>
+<meta name="claude:search" content="An embroidery digitizer that turns PNG, JPG and SVG artwork into Tajima DST files for home embroidery machines. A person drops in a picture, picks the hoop, fabric, thread colours and stitch types, watches the stitch-out simulator, then downloads the file. It shows a fabric hoop on teal beside a settings panel. Also called a PNG to DST converter or auto-digitizing software.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header>
+  <h1>Free Embroider</h1>
+  <span id="fname">Sample design: strawberry</span>
+  <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+  <button id="redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
+  <button id="open">Open artwork</button>
+  <button id="save" class="main">Download DST</button>
+  <input id="file" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.svg,image/*" hidden>
+</header>
+<main>
+  <section id="stage" aria-label="Embroidery preview">
+    <canvas id="view" tabindex="0" aria-label="Preview. Click a shape to change its stitches. Drag to move, scroll to zoom."></canvas>
+    <div id="modes" class="seg" role="group" aria-label="Preview mode">
+      <button data-mode="real" aria-pressed="true">Realistic</button>
+      <button data-mode="line" aria-pressed="false">Stitches</button>
+      <button data-mode="heat" aria-pressed="false">Density</button>
+      <button data-mode="art" aria-pressed="false">Artwork</button>
+    </div>
+    <div id="shows">
+      <label><input type="checkbox" id="showHoop" checked> Hoop</label>
+      <label><input type="checkbox" id="showJump"> Jumps</label>
+      <label><input type="checkbox" id="showNeedle"> Needle points</label>
+    </div>
+    <div id="key" hidden>Needle holes per mm² <span><i style="background:#2b6fd6"></i>1–2</span><span><i style="background:#27a7a0"></i>4</span><span><i style="background:#5fb52c"></i>6</span><span><i style="background:#f0c419"></i>9</span><span><i style="background:#f07a13"></i>13</span><span><i style="background:#cf1717"></i>too dense</span></div>
+    <div id="zoom" class="seg"><button id="zout" aria-label="Zoom out">−</button><button id="zfit">Fit</button><button id="zin" aria-label="Zoom in">+</button></div>
+    <p id="busy" role="status"></p>
+    <div id="drop" hidden>Drop your picture here</div>
+    <div id="player">
+      <button id="play" class="main">Play</button>
+      <button id="prevc" title="Previous colour">Prev colour</button>
+      <button id="nextc" title="Next colour">Next colour</button>
+      <label for="speed">Speed <select id="speed"><option value="700">Real time</option><option value="7000">10×</option><option value="42000" selected>60×</option><option value="180000">250×</option></select></label>
+      <output id="count"></output>
+      <div id="track"><div id="bands"></div><input id="scrub" type="range" min="0" max="1" value="1" aria-label="Stitch-out position"></div>
+    </div>
+  </section>
+  <aside>
+    <section>
+      <h2>Size and hoop</h2>
+      <label class="row" for="hoop">Machine and hoop <select id="hoop"></select></label>
+      <div class="three">
+        <label for="width">Width<input id="width" type="number" min="5" step="1" inputmode="decimal"></label>
+        <label for="height">Height<input id="height" type="number" min="5" step="1" inputmode="decimal"></label>
+        <label for="unit">Unit<select id="unit"><option value="mm">mm</option><option value="in">inch</option></select></label>
+      </div>
+      <button id="fit">Fit to hoop</button>
+    </section>
+    <section>
+      <h2>Fabric</h2>
+      <div class="two"><label for="fabric">Type<select id="fabric"></select></label>
+      <label for="fabcol">Colour<input id="fabcol" type="color"></label></div>
+      <p id="backing" class="note"></p>
+    </section>
+    <section>
+      <h2>Thread colours</h2>
+      <div class="two">
+        <label for="ncol">How many<select id="ncol"></select></label>
+        <label for="bg">Background<select id="bg"><option value="auto">Remove</option><option value="keep">Stitch it</option></select></label>
+      </div>
+      <ol id="layers"></ol>
+      <p class="note">Sewn from top to bottom.</p>
+    </section>
+    <section id="edit">
+      <h2 id="scope">Stitch settings</h2>
+      <p id="scopeNote" class="note"></p>
+      <div id="types" role="group" aria-label="Stitch type"></div>
+      <div id="opts"></div>
+      <div class="btns"><button id="reset">Reset stitches</button><button id="omit">Leave out this shape</button><button id="whole">Edit whole colour</button></div>
+    </section>
+    <section>
+      <h2>Check before sewing</h2>
+      <dl id="facts"></dl>
+      <ul id="checks"></ul>
+    </section>
+  </aside>
+</main>
+<script src="js/trace.js"></script>
+<script src="js/dst.js"></script>
+<script src="js/stitch.js"></script>
+<script src="js/preview.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
