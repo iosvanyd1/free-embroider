@@ -14,7 +14,7 @@ Sew a test on scrap fabric first.
 
 ## Features
 
-- **Presets:** balanced, fast, best quality, small lettering, full coverage, soft and light, patch or badge, outline only. Each one adapts to the chosen fabric.
+- **Presets:** balanced, fast, best quality, small lettering, full coverage, soft and light, patch or badge, outline only. Each one adapts to the chosen fabric, and shows a sewn sample, what it is good for and which fabrics suit it.
 - **Stitch types:** automatic, tatami fill (five patterns), satin column, contour fill, fill with satin edge, satin outline, running outline, triple outline, centre line. Set per colour, or click one shape to change only that shape.
 - **Lines and coverage:** line thickness, line weight (one, three or five passes), standard, full or double coverage, and an edge line that keeps lettering sharp.
 - **Settings:** angle, row spacing, stitch length, edge width, pull compensation, underlay, with presets for six fabrics.

@@ -49,8 +49,9 @@
   <aside>
     <section>
       <h2>Preset</h2>
-      <label for="preset">Sew this design for<select id="preset"></select></label>
-      <p id="presetNote" class="note"></p>
+      <div id="presets" role="group" aria-label="Preset"></div>
+      <div id="presetInfo"></div>
+      <p class="note">Pictures show one small sample, sewn with each preset on your fabric.</p>
     </section>
     <section>
       <h2>Size and hoop</h2>
@@ -92,6 +93,7 @@
     </section>
   </aside>
 </main>
+<div id="tip" role="tooltip" hidden></div>
 <script src="js/trace.js"></script>
 <script src="js/dst.js"></script>
 <script src="js/stitch.js"></script>

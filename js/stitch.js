@@ -499,23 +499,40 @@ function stitchShape(R, o, from) {
 
 /* ---------- whole design ---------- */
 const FABRICS = {
-  woven: { name: 'Woven cotton, canvas, denim', spacing: 0.40, pull: 0.15, underlay: 1, backing: 'one layer of medium tear-away' },
-  knit: { name: 'T-shirt or jersey knit', spacing: 0.42, pull: 0.30, underlay: 2, backing: 'one layer of cut-away' },
-  sweat: { name: 'Sweatshirt or hoodie', spacing: 0.40, pull: 0.35, underlay: 2, backing: 'one layer of heavy cut-away' },
-  towel: { name: 'Towel, fleece or terry', spacing: 0.38, pull: 0.35, underlay: 3, backing: 'tear-away below, water-soluble film on top' },
-  cap: { name: 'Cap or thick twill', spacing: 0.42, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
-  thin: { name: 'Thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, backing: 'one layer of light no-show mesh' }
+  woven: { name: 'Woven cotton, canvas, denim', short: 'cotton and denim', spacing: 0.40, pull: 0.15, underlay: 1, backing: 'one layer of medium tear-away' },
+  knit: { name: 'T-shirt or jersey knit', short: 'T-shirts', spacing: 0.42, pull: 0.30, underlay: 2, backing: 'one layer of cut-away' },
+  sweat: { name: 'Sweatshirt or hoodie', short: 'hoodies', spacing: 0.40, pull: 0.35, underlay: 2, backing: 'one layer of heavy cut-away' },
+  towel: { name: 'Towel, fleece or terry', short: 'towels and fleece', spacing: 0.38, pull: 0.35, underlay: 3, backing: 'tear-away below, water-soluble film on top' },
+  cap: { name: 'Cap or thick twill', short: 'caps and twill', spacing: 0.42, pull: 0.25, underlay: 2, backing: 'two layers of cap tear-away' },
+  thin: { name: 'Thin or silky fabric', short: 'thin or silky fabric', spacing: 0.46, pull: 0.20, underlay: 1, backing: 'one layer of light no-show mesh' }
 };
-/* A preset adjusts the fabric's own numbers, so it stays right for towels and T-shirts alike. */
+/* A preset adjusts the fabric's own numbers, so it stays right for towels and T-shirts alike.
+   on / not: fabrics it suits and does not suit, with the reason in why. */
 const PRESETS = {
-  balanced: { name: 'Balanced', note: 'Sharp edges and normal coverage. Right for most designs.', set: () => ({}) },
-  fast: { name: 'Fast', note: 'Fewest stitches for a full design. Good for tests and large shapes; edges are softer.', set: f => ({ spacing: f.spacing * 1.2, length: 4.5, underlay: 1, edge: 0 }) },
-  quality: { name: 'Best quality', note: 'Closer rows, shorter stitches and stronger underlay. Takes longer.', set: f => ({ spacing: f.spacing * 0.92, length: 3, underlay: Math.min(3, f.underlay + 1), edge: 1 }) },
-  letters: { name: 'Small lettering', note: 'Slightly bolder strokes and light underlay, so small text stays readable.', set: f => ({ grow: 0.1, underlay: 1, spacing: f.spacing * 0.95, length: 2.5, edge: 1 }) },
-  cover: { name: 'Full coverage', note: 'Two layers, for light thread on dark fabric. Dense, so avoid it for small text and thin fabric.', set: () => ({ cover: 3, edge: 1 }) },
-  soft: { name: 'Soft and light', note: 'Open rows that bend with the fabric. Good for T-shirts and baby clothes.', set: f => ({ spacing: f.spacing * 1.3, length: 4, underlay: 1, edge: 1 }) },
-  patch: { name: 'Patch or badge', note: 'Filled shapes with a raised satin border.', set: f => ({ type: 'border', border: 2.5, underlay: Math.max(2, f.underlay) }) },
-  sketch: { name: 'Outline only', note: 'Just the outlines, sewn three times. The quickest of all.', set: () => ({ type: 'bean', passes: 3 }) }
+  balanced: { name: 'Balanced', note: 'Sharp edges and normal coverage. Right for most designs.',
+    good: 'Logos, badges and pictures with a bit of everything. Start here.', on: ['woven', 'sweat', 'cap', 'knit', 'towel'], not: [], why: '',
+    set: () => ({}) },
+  fast: { name: 'Fast', note: 'Fewest stitches for a full design. Good for tests and large shapes; edges are softer.',
+    good: 'Test runs and large, simple shapes.', on: ['woven', 'sweat', 'cap'], not: ['knit', 'towel'], why: 'Light underlay lets stretchy fabric shift and towel loops poke through.',
+    set: f => ({ spacing: f.spacing * 1.2, length: 4.5, underlay: 1, edge: 0 }) },
+  quality: { name: 'Best quality', note: 'Closer rows, shorter stitches and stronger underlay. Takes longer.',
+    good: 'Gifts, uniforms and anything you will keep or sell.', on: ['woven', 'sweat', 'cap', 'knit', 'towel'], not: ['thin'], why: 'The extra stitches can pucker thin fabric.',
+    set: f => ({ spacing: f.spacing * 0.92, length: 3, underlay: Math.min(3, f.underlay + 1), edge: 1 }) },
+  letters: { name: 'Small lettering', note: 'Slightly bolder strokes and light underlay, so small text stays readable.',
+    good: 'Names, monograms and small text.', on: ['woven', 'cap', 'sweat'], not: ['towel'], why: 'Small letters sink into the pile.',
+    set: f => ({ grow: 0.1, underlay: 1, spacing: f.spacing * 0.95, length: 2.5, edge: 1 }) },
+  cover: { name: 'Full coverage', note: 'Two layers, for light thread on dark fabric. Dense, so avoid it for small text and thin fabric.',
+    good: 'Light thread on dark fabric, such as white on black.', on: ['woven', 'cap', 'sweat'], not: ['knit', 'thin'], why: 'Two layers are heavy and can pucker or stiffen light fabric.',
+    set: () => ({ cover: 3, edge: 1 }) },
+  soft: { name: 'Soft and light', note: 'Open rows that bend with the fabric. Good for T-shirts and baby clothes.',
+    good: 'Baby clothes, T-shirts and large fills that should not feel stiff.', on: ['knit', 'thin', 'woven'], not: ['towel'], why: 'Open rows let towel loops poke through.',
+    set: f => ({ spacing: f.spacing * 1.3, length: 4, underlay: 1, edge: 1 }) },
+  patch: { name: 'Patch or badge', note: 'Filled shapes with a raised satin border.',
+    good: 'Patches, badges and shapes with a bold edge.', on: ['woven', 'cap'], not: ['knit', 'thin'], why: 'The heavy border can pucker stretchy or light fabric.',
+    set: f => ({ type: 'border', border: 2.5, underlay: Math.max(2, f.underlay) }) },
+  sketch: { name: 'Outline only', note: 'Just the outlines, sewn three times. The quickest of all.',
+    good: 'Line drawings, light decoration and quick marks.', on: ['woven', 'knit', 'thin'], not: ['towel'], why: 'Thin lines disappear into the pile.',
+    set: () => ({ type: 'bean', passes: 3 }) }
 };
 const preset = (id, fabric) => { const f = FABRICS[fabric]; return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, ...PRESETS[id].set(f) }; };
 const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1 };

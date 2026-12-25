@@ -252,8 +252,85 @@ function edit(k, v, tag) {
   }, tag && tag + label + (live.x || ''));
 }
 
+/* ---------- presets ---------- */
+/* One small sample (heart, letter, thin line), really sewn with every preset on the chosen fabric. */
+let demo = null, pics = {}, picKey = '';
+function demoGrid() {
+  const c = document.createElement('canvas'); c.width = 440; c.height = 320; const g = c.getContext('2d'); /* sewn about 31 x 22 mm */
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 440, 320); g.lineJoin = g.lineCap = 'round';
+  g.fillStyle = '#d8202a'; g.beginPath(); g.moveTo(118, 228); g.bezierCurveTo(-60, 110, 50, -40, 118, 50); g.bezierCurveTo(186, -40, 296, 110, 118, 228); g.fill();
+  g.strokeStyle = '#1e5cc0'; g.lineWidth = 44; g.beginPath(); g.moveTo(262, 206); g.lineTo(336, 32); g.lineTo(410, 206); g.moveTo(292, 150); g.lineTo(380, 150); g.stroke();
+  g.lineWidth = 15; g.beginPath(); g.moveTo(16, 280); g.bezierCurveTo(90, 220, 130, 340, 220, 280); g.bezierCurveTo(310, 220, 350, 340, 424, 280); g.stroke();
+  const seg = Trace.segment(g.getImageData(0, 0, 440, 320).data, 440, 320, {}), grid = Trace.toGrid(seg, 440, 320, 31);
+  return { seg, grid, sh: Trace.shapes(grid, 0.6) };
+}
+function demoPic(id) {
+  demo = demo || demoGrid();
+  const { seg, grid, sh } = demo, labels = [...new Set(sh.list.map(q => q.label))].filter(l => l !== seg.enclosed);
+  const plan = Stitch.plan(grid, sh, labels.map(label => ({ label, color: String(label), set: { ...Stitch.preset(id, S.fabric), angle: label % 2 ? 135 : 45 } })));
+  const dark = Preview.rgb(S.fabcol).reduce((a, b) => a + b) < 330;
+  const at = plan.layerAt.map(q => { const c = seg.colors[q.label], red = c[0] > c[2]; return { at: q.at, hex: red ? (dark ? '#f59ab5' : '#d8202a') : (dark ? '#f6ecd0' : '#1e5cc0') }; });
+  const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d');
+  g.fillStyle = g.createPattern(Preview.fabric(S.fabcol), 'repeat'); g.fillRect(0, 0, 640, 480);
+  Preview.stitches(g, plan.cmds, 0, plan.cmds.length, at, { s: 1.85, x: 320, y: 240 }, { mode: 'real' });
+  return { src: c.toDataURL('image/png'), n: plan.stats.stitches };
+}
+/* one picture at a time, so the page never stalls */
+function drawPics() {
+  const key = S.fabric + S.fabcol; if (key === picKey) return;
+  picKey = key; const got = {}, todo = Object.keys(PRESETS);
+  const next = () => {
+    if (key !== picKey) return;
+    if (todo.length) { const id = todo.shift(); got[id] = demoPic(id); setTimeout(next, 10); return; }
+    pics = got;
+    for (const id in pics) { const b = $('ps-' + id), im = el('img', { src: pics[id].src, alt: '' }); b.firstChild.replaceWith(im); }
+    presetInfo(); if (tipFor) showTip(tipFor);
+  };
+  setTimeout(next, 60);
+}
+function presetText(id) {
+  const p = PRESETS[id], names = a => { const t = a.map(f => FABRICS[f].short).join(', '); return t[0].toUpperCase() + t.slice(1); }, out = [];
+  if (pics[id]) out.push(el('img', { src: pics[id].src, alt: `Sample sewn with ${p.name}` }));
+  out.push(el('h3', {}, p.name), el('p', {}, p.note), el('p', {}, el('b', {}, 'Good for: '), p.good), el('p', {}, el('b', {}, 'Best fabrics: '), names(p.on) + '.'));
+  const bad = p.not.includes(S.fabric);
+  if (p.not.length) out.push(el('p', { className: bad ? 'warn' : '' }, el('b', {}, bad ? 'Not ideal for your fabric: ' : 'Avoid on: '), `${names(p.not)}. ${p.why}`));
+  if (pics[id] && id !== 'balanced') { const r = Math.round((pics[id].n / pics.balanced.n - 1) * 20) * 5; out.push(el('p', {}, el('b', {}, 'Stitches: '), r ? `about ${Math.abs(r)}% ${r > 0 ? 'more' : 'fewer'} than Balanced in this sample.` : 'about the same as Balanced in this sample.')); }
+  return out;
+}
+function presetInfo() {
+  $('presetInfo').className = 'info';
+  $('presetInfo').replaceChildren(...presetText(S.preset), ...(edited() ? [el('p', {}, 'Some colours or shapes have their own settings. Press the preset again to clear them.')] : []));
+}
+function presetCards() {
+  for (const id in PRESETS) $('ps-' + id).setAttribute('aria-pressed', id === S.preset);
+  presetInfo(); drawPics();
+}
+/* a preset applies to the whole design: stitch edits go, colours and left-out shapes stay */
+function usePreset(id) {
+  if (id === S.preset && !edited()) return;
+  change(() => {
+    S.preset = id;
+    for (const l in S.layers) S.layers[l] = { ...S.layers[l], set: {} };
+    S.shapes = S.shapes.filter(q => q.set.off).map(q => ({ ...q, set: { off: true } }));
+  });
+}
+let tipFor = '';
+function hideTip() { if (!tipFor) return; $('ps-' + tipFor).removeAttribute('aria-describedby'); tipFor = ''; $('tip').hidden = true; }
+function showTip(id) {
+  hideTip(); tipFor = id; const t = $('tip'), b = $('ps-' + id), r = b.getBoundingClientRect(), side = $('presets').getBoundingClientRect().left;
+  t.className = 'info'; t.replaceChildren(...presetText(id)); t.hidden = false; b.setAttribute('aria-describedby', 'tip');
+  const w = t.offsetWidth, h = t.offsetHeight, fit = (v, max) => Math.max(8, Math.min(v, max - 8));
+  if (side > w + 24) { t.style.left = side - w - 24 + 'px'; t.style.top = fit(r.top, innerHeight - h) + 'px'; } /* beside the panel */
+  else if (r.bottom + 16 + h < innerHeight || r.top > h + 16) { t.style.left = fit(r.left + r.width / 2 - w / 2, innerWidth - w) + 'px'; t.style.top = (r.top > h + 16 ? r.top - h - 8 : r.bottom + 8) + 'px'; }
+  else { t.style.left = fit(r.left > innerWidth - r.right ? r.left - w - 8 : r.right + 8, innerWidth - w) + 'px'; t.style.top = fit(r.top, innerHeight - h) + 'px'; } /* no room above or below: beside the card */
+}
+/* touch has no hover: there the same details stand under the cards for the chosen preset */
+const presetCard = id => el('button', { id: 'ps-' + id, 'aria-pressed': false, onclick: () => usePreset(id),
+  onpointerenter: e => { if (e.pointerType === 'mouse') showTip(id); }, onpointerleave: hideTip,
+  onfocus: e => { if (e.target.matches(':focus-visible')) showTip(id); }, onblur: hideTip }, el('i'), PRESETS[id].name);
+
 function panel() {
-  $('preset').value = S.preset; $('presetNote').textContent = PRESETS[S.preset].note + (edited() ? ' Some colours or shapes have their own settings.' : '');
+  presetCards();
   $('fabric').value = S.fabric; $('fabcol').value = S.fabcol; $('hoop').value = S.hoop; $('unit').value = S.unit; $('ncol').value = S.ncol; $('bg').value = S.bg;
   $('bg').disabled = !!(seg && seg.transparent); $('bg').title = $('bg').disabled ? 'This picture already has a transparent background' : '';
   syncSave();
@@ -362,7 +439,6 @@ async function save() {
 
 /* ---------- wiring ---------- */
 for (const h of HOOPS) $('hoop').append(el('option', { value: h.id }, h.name));
-for (const k in PRESETS) $('preset').append(el('option', { value: k }, PRESETS[k].name));
 for (const k in FABRICS) $('fabric').append(el('option', { value: k }, FABRICS[k].name));
 $('ncol').append(el('option', { value: 0 }, 'Automatic')); for (let i = 1; i <= 15; i++) $('ncol').append(el('option', { value: i }, i));
 $('open').onclick = () => $('file').click();
@@ -370,12 +446,9 @@ $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 $('save').onclick = save;
 $('undo').onclick = () => step(past, future); $('redo').onclick = () => step(future, past);
 $('hoop').onchange = e => { view.fit = true; change(() => { S.hoop = e.target.value; }); };
-/* a preset applies to the whole design: stitch edits go, colours and left-out shapes stay */
-$('preset').onchange = e => change(() => {
-  S.preset = e.target.value;
-  for (const l in S.layers) S.layers[l] = { ...S.layers[l], set: {} };
-  S.shapes = S.shapes.filter(q => q.set.off).map(q => ({ ...q, set: { off: true } }));
-});
+$('presets').append(...Object.keys(PRESETS).map(presetCard));
+for (const e of ['scroll', 'resize']) addEventListener(e, () => { if (tipFor) showTip(tipFor); }, true); /* follow the card */
+addEventListener('keydown', e => { if (e.key === 'Escape') hideTip(); });
 $('fabric').onchange = e => change(() => { S.fabric = e.target.value; });
 $('fabcol').onchange = e => change(() => { S.fabcol = e.target.value; });
 $('unit').onchange = e => { S.unit = e.target.value; refresh(0); };

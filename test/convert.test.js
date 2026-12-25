@@ -160,3 +160,10 @@ test('dots under 1.2 mm are sewn as more than one hole', () => {
   for (const type of ['run', 'bean', 'contour']) { const { cmds } = sewn(8, 8, (x, y) => Math.hypot(x - 4, y - 4) < 0.5, { type }).plan; assert.ok(new Set(cmds.filter(c => c.c === D.ST).map(c => c.x + ',' + c.y)).size >= 3, type); }
 });
 test('centre line on a large solid shape is quick', () => assert.ok(sewn(100, 100, () => true, { type: 'center' }).ms < 5000));
+test('every preset says what it is for and names real fabrics, none both good and bad', () => {
+  for (const [id, p] of Object.entries(S.PRESETS)) {
+    assert.ok(p.note && p.good && p.on.length, id); assert.ok(!p.not.length || p.why, id);
+    for (const f of [...p.on, ...p.not]) assert.ok(S.FABRICS[f].short, `${id} ${f}`);
+    assert.ok(!p.on.some(f => p.not.includes(f)), id);
+  }
+});
