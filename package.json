@@ -3,5 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "description": "Turns PNG, JPG and SVG artwork into Tajima DST embroidery files, in the browser.",
-  "scripts": { "test": "node --test" }
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
 }

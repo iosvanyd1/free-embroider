@@ -40,3 +40,7 @@ Sew a test on scrap fabric first.
 Run the tests with `npm test` (Node 20 or later).
 
 The stitch engine is original code. It uses well-known digitizing techniques, also found in [Ink/Stitch](https://inkstitch.org) (GPL-3.0), but contains none of its source. The DST record layout was checked against [pyembroidery](https://github.com/EmbroidePy/pyembroidery) (MIT).
+
+## License
+
+[MIT](LICENSE). Free to use, change and share.
