@@ -28,12 +28,27 @@ function edt(m, w, h) {
   return out;
 }
 
+/* Close the holes that other sewn shapes sit in, so fabric can lie under them. Open holes stay. Returns the shapes on top. */
+function fillHoles(grid, sh, m, w, h, ox, oy, sewn) {
+  const seen = m.slice(), st = [0], over = new Set(); seen[0] = 1;
+  const flood = each => { while (st.length) { const i = st.pop(), x = i % w; each(i); for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < seen.length && !seen[j]) { seen[j] = 1; st.push(j); } } };
+  flood(() => {});
+  for (let s = 0; s < seen.length; s++) {
+    if (seen[s]) continue;
+    const px = [], ids = new Set(); let on = 0; seen[s] = 1; st.push(s);
+    flood(i => { px.push(i); const id = sh.id[((i / w | 0) + oy) * grid.W + i % w + ox]; if (id >= 0 && sewn(sh.list[id])) { on++; ids.add(id); } });
+    if (on > px.length * 0.5) { for (const i of px) m[i] = 1; for (const id of ids) over.add(id); }
+  }
+  return over;
+}
+
 /* One shape as a mask with its distance field. grow (mm) thickens or thins it on every side. */
-function region(grid, sh, s, grow) {
+function region(grid, sh, s, grow, sewn) {
   const k = grid.ppm, g = (grow || 0) * k, pad = 2 + Math.ceil(Math.max(0, g));
   const w = s.x1 - s.x0 + 1 + 2 * pad, h = s.y1 - s.y0 + 1 + 2 * pad, m = new Uint8Array(w * h);
   for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++)
     if (sh.id[y * grid.W + x] === s.id) m[(y - s.y0 + pad) * w + x - s.x0 + pad] = 1;
+  const over = sewn ? fillHoles(grid, sh, m, w, h, s.x0 - pad, s.y0 - pad, sewn) : null;
   let dt = null, max = 0;
   if (g > 0) { const out = edt(m.map(v => 1 - v), w, h); for (let i = 0; i < m.length; i++) if (out[i] <= g) m[i] = 1; }
   if (g < 0) { /* never thin a stroke below about 0.7 mm */
@@ -47,7 +62,7 @@ function region(grid, sh, s, grow) {
     const X = Math.floor(x * k) - ox, Y = Math.floor(y * k) - oy;
     return X < 0 || Y < 0 || X >= w || Y >= h ? 0 : dt[Y * w + X] / k;
   };
-  return { m, dt, w, h, k, ox, oy, depth, half: max / k, area: n / (k * k), shape: s,
+  return { m, dt, w, h, k, ox, oy, depth, over, half: max / k, area: n / (k * k), shape: s,
     mm: (X, Y) => [(X + ox + 0.5) / k, (Y + oy + 0.5) / k] };
 }
 
@@ -502,6 +517,44 @@ function stitchShape(R, o, from) {
   return { type, groups };
 }
 
+/* ---------- applique: a fabric piece held down by stitches ---------- */
+/* E-shaped edge: a line just outside the fabric with a stitch into it every few mm */
+function blanket(R, p, gap, deep) {
+  const q = resample(p, gap), n = q.length - 1, out = [];
+  for (let i = 0; i <= n; i++) {
+    const a = q[(i - 1 + n) % n], b = q[(i + 1) % n], c = q[i], L = hyp(b[0] - a[0], b[1] - a[1]) || 1; let u = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L];
+    if (R.depth(c[0] + u[0], c[1] + u[1]) < R.depth(c[0] - u[0], c[1] - u[1])) u = [-u[0], -u[1]];
+    out.push(c); const t = [c[0] + u[0] * deep, c[1] + u[1] * deep];
+    if (i < n && R.depth(t[0], t[1]) > 0.5) out.push(t, c);
+  }
+  return out;
+}
+/* Insets from the finished edge. Under satin the raw fabric edge ends up well inside the stitching; open finishes show the edge, so the fabric runs almost to the outline. */
+function applique(R, o) {
+  const w = o.awidth, satiny = o.finish === 'satin', cut = Math.min(satiny ? w * 0.3 : o.finish === 'raw' ? 0.1 : 0.6, R.half * 0.5), hold = Math.min(satiny ? w * 0.55 : cut + (o.finish === 'raw' ? 1.2 : 0.8), R.half * 0.6), hw = w / 2;
+  const loops = (lv, from) => nearestFirst(contours(R, [lv])[0], from), hop = g => { g.hop = true; return g; };
+  return {
+    paths: contours(R, [cut])[0],
+    place: from => loops(cut, from).map(p => hop(running(p, 2.5))),
+    tack: from => loops(hold, from).map(p => hop(o.method === 'precut' && satiny ? [...running(p, 2), ...satin(p, 2, () => 1, { look: 0.5, half: 1 })] : [...running(p, 1.8), ...running(p, 2.2)])),
+    cover: from => {
+      if (o.finish === 'raw') return loops(Math.min(cut + 1.2, R.half * 0.6), from).map(p => hop(bean(running(p, 2.4), 3)));
+      if (o.finish === 'blanket') return loops(0.1, from).map(p => hop(blanket(R, p, 2.6, w)));
+      const groups = []; let cur = from;
+      for (const p of loops(Math.min(hw, R.half * 0.6), from)) {
+        const q = rotateLoop(p, cur), g = running(q, 2);
+        if (o.finish === 'satin' && o.underlay) g.push(...satin(q, [2.4, 1.8, 1.3][o.underlay - 1] || 1.3, () => hw * 0.7, { look: 0.5, half: hw }));
+        g.push(...satin(q, o.finish === 'zigzag' ? 1.6 : o.spacing, () => hw + (o.finish === 'zigzag' ? 0 : o.pull), { look: 0.5, half: hw })); g.top = true; groups.push(g); cur = q[0];
+      }
+      if (o.finish === 'zigzag') return groups;
+      /* necks and tips too narrow for the edge loop would leave raw fabric showing: fill them first */
+      const rim = R.m.slice(), lim = (cut + 0.5) * R.k; for (let i = 0; i < rim.length; i++) if (R.dt[i] >= lim) rim[i] = 0;
+      const gaps = bareParts({ ...R, m: rim }, groups);
+      return gaps.R ? [...rowFill({ ...gaps.R, m: R.m }, { ...o, pattern: 'tatami', inset: 0 }, from), ...groups] : groups;
+    }
+  };
+}
+
 /* ---------- whole design ---------- */
 const FABRICS = {
   woven: { name: 'Woven cotton, canvas, denim', short: 'cotton and denim', spacing: 0.40, pull: 0.15, underlay: 1, backing: 'one layer of medium tear-away' },
@@ -546,11 +599,17 @@ const THREADS = {
   30: { name: '30 wt, thick', k: 1.2, note: '90/14 needle. Bold look with fewer stitches; avoid tiny lettering.' }
 };
 const preset = (id, fabric, thread) => { const b = FABRICS[fabric], k = (THREADS[thread] || THREADS[40]).k, f = { ...b, spacing: b.spacing * k, least: (b.least || 0) * k }; return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, ...PRESETS[id].set(f) }; };
-const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1 };
+const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1,
+  method: 'trim', finish: 'satin', awidth: 3.5 }; /* these three: applique */
+const LEAST_PIECE = 6; /* mm; narrower fabric cannot be held and cut cleanly */
 
-/* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape. */
+/* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape.
+   steps: what the person does, in order; every step after the first is one stop of the machine.
+   pieces: applique fabric, {id, label, at: first command sewn on top of it, paths in mm, method, buried: shapes sewn too early}. */
 function plan(grid, sh, layers, override) {
   const cmds = [], cx = grid.widthMm / 2, cy = grid.heightMm / 2, objects = [], layerAt = [];
+  const steps = [], pieces = [], done = new Set(), sewnLabels = new Set(layers.map(l => l.label)), setOf = (la, s) => ({ ...la.set, ...(override && override(s) || {}) });
+  const layerOf = new Map(layers.map(l => [l.label, l])), sewn = s => sewnLabels.has(s.label) && !setOf(layerOf.get(s.label), s).off; let small = 0, extra = 0;
   let pos = [cx, cy], first = true, thread = null, sewing = false, trims = 0;
   const put = (p, c) => { cmds.push({ x: Math.round((p[0] - cx) * 10), y: Math.round((p[1] - cy) * 10), c }); pos = p; };
   const sew = (p, tiny) => {
@@ -585,10 +644,29 @@ function plan(grid, sh, layers, override) {
     for (let i = 1; i < g.length; i++) sew(g[i]);
   };
   for (const la of layers) {
-    let todo = sh.list.filter(s => s.label === la.label).map(s => ({ s, o: { ...la.set, ...(override && override(s) || {}) } })).filter(q => !q.o.off);
+    let todo = sh.list.filter(s => s.label === la.label).map(s => ({ s, o: setOf(la, s) })).filter(q => !q.o.off);
     if (!todo.length) continue;
-    if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; if (!la.color || la.color !== thread) cmds.push({ x: 0, y: 0, c: COLOR }); }
+    if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; if (!la.color || la.color !== thread) { cmds.push({ x: 0, y: 0, c: COLOR }); steps.push({ kind: 'thread', label: la.label, at: cmds.length }); } }
+    else steps.push({ kind: 'thread', label: la.label, at: 0 });
     first = false; thread = la.color; layerAt.push({ label: la.label, at: cmds.length });
+    const app = [];
+    todo = todo.filter(q => {
+      if (q.o.type !== 'applique') return true;
+      const R = region(grid, sh, q.s, q.o.grow, sewn); R.centre = [cx, cy];
+      if (R.half * 2 < LEAST_PIECE) { q.o = { ...q.o, type: 'auto' }; small++; return true; }
+      app.push({ ...q, R, a: applique(R, q.o) }); return false;
+    });
+    if (app.length) {
+      const halt = kind => { stop(); cmds.push({ x: 0, y: 0, c: TRIM }, { x: 0, y: 0, c: COLOR }); trims++; extra++; steps.push({ kind, label: la.label, n: app.length, at: cmds.length }); };
+      const round = part => { for (const q of app) { const from = cmds.length; q.a[part](pos).forEach((g, i) => go(g, i ? q.R : null)); q.from = from; } };
+      round('place'); halt('fabric');
+      for (const { s, R, a, o } of app) pieces.push({ id: s.id, label: s.label, at: cmds.length, paths: a.paths, method: o.method, buried: [...R.over].filter(id => done.has(id)) });
+      round('tack'); if (app.some(q => q.o.method === 'trim')) halt('trim');
+      for (const q of app) {
+        const from = cmds.length; q.a.cover(pos).forEach((g, i) => go(g, i ? q.R : null)); done.add(q.s.id);
+        objects.push({ id: q.s.id, label: q.s.label, type: 'applique', from, to: cmds.length, width: q.R.half * 2, area: q.R.area });
+      }
+    }
     while (todo.length) {
       let b = 0, bd = Infinity;
       todo.forEach((q, i) => {
@@ -597,14 +675,15 @@ function plan(grid, sh, layers, override) {
       });
       const { s, o } = todo.splice(b, 1)[0], R = region(grid, sh, s, o.grow), start = cmds.length; R.centre = [cx, cy];
       const r = stitchShape(R, o, pos);
-      r.groups.forEach((g, i) => go(g, i ? R : null));
+      r.groups.forEach((g, i) => go(g, i ? R : null)); done.add(s.id);
       objects.push({ id: s.id, label: s.label, type: r.type, from: start, to: cmds.length, width: R.half * 2, area: R.area });
     }
   }
   stop();
   /* TRIM and COLOR carry the needle's position */
   let x = 0, y = 0; for (const c of cmds) { if (c.c === TRIM || c.c === COLOR) { c.x = x; c.y = y; } else { x = c.x; y = c.y; } }
-  return { cmds, objects, layerAt, stats: stats(cmds, trims) };
+  const st = stats(cmds, trims); st.colors -= extra;
+  return { cmds, objects, layerAt, steps, pieces, small, stats: st };
 }
 
 function stats(cmds, trims) {

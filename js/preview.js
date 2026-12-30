@@ -28,6 +28,7 @@ function stitches(g, cmds, from, to, colorAt, v, o) {
   for (let i = from; i < to; i++) {
     while (li + 1 < colorAt.length && colorAt[li + 1].at <= i) li++;
     const c = cmds[i];
+    if (o.pieces) for (const p of o.pieces) if (p.at === i) cloth(g, p, v);
     if (c.c === ST && last !== TRIM && last !== COLOR && (c.x !== px || c.y !== py)) {
       const x0 = px * v.s + v.x, y0 = py * v.s + v.y, x1 = c.x * v.s + v.x, y1 = c.y * v.s + v.y;
       const dir = ((Math.round(Math.atan2(y1 - y0, x1 - x0) / Math.PI * 16) % 16) + 16) % 16, s = shade(colorAt[li].hex)[dir];
@@ -45,6 +46,15 @@ function stitches(g, cmds, from, to, colorAt, v, o) {
     if (o.needle && c.c === ST && v.s > 0.25) { const r = Math.min(2.4, 0.9 * v.s + 0.5); g.fillStyle = '#101010'; g.fillRect(c.x * v.s + v.x - r / 2, c.y * v.s + v.y - r / 2, r, r); }
     px = c.x; py = c.y; last = c.c;
   }
+}
+
+/* An applique piece as laid on the design. p.paths: 0.1 mm from the centre. */
+function cloth(g, p, v) {
+  g.save(); g.beginPath();
+  for (const q of p.paths) { q.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x * v.s + v.x, y * v.s + v.y)); g.closePath(); }
+  g.shadowColor = '#0006'; g.shadowBlur = 6 * v.s; g.shadowOffsetY = 2 * v.s; g.fillStyle = p.hex; g.fill('evenodd');
+  g.shadowColor = 'transparent'; g.fillStyle = g.createPattern(fabric(p.hex), 'repeat'); g.fill('evenodd');
+  g.restore();
 }
 
 function heat(g, cell, v) {

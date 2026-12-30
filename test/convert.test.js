@@ -184,3 +184,43 @@ test('thread weight: thinner thread gets closer rows, thicker gets wider, 40 wt 
   const n = t => convert(badge, 400, 400, 60, S.preset('quality', 'woven', t)).plan.stats; const a = n('60'), b = n('40'), c = n('30');
   assert.ok(a.stitches > b.stitches * 1.1 && b.stitches > c.stitches * 1.05, `${a.stitches} ${b.stitches} ${c.stitches}`); assert.ok(a.dense <= 16, 'dense ' + a.dense);
 });
+
+/* ---------- applique ---------- */
+const PT = require('../js/pattern.js');
+const count = (cmds, c) => cmds.filter(q => q.c === c).length;
+test('applique: outline, stop for fabric, tack, stop to trim, then cover the edge', () => {
+  const disc = (x, y) => Math.hypot(x - 20, y - 20) < 15;
+  for (const finish of ['satin', 'zigzag', 'blanket', 'raw']) for (const method of ['trim', 'precut']) {
+    const c = sewn(40, 40, disc, { type: 'applique', finish, method }), p = c.plan, at = p.steps.map(s => s.at), n = method === 'trim' ? 3 : 2, id = finish + method;
+    assert.deepEqual(p.steps.map(s => s.kind), ['thread', 'fabric', 'trim'].slice(0, n), id);
+    assert.equal(count(p.cmds, D.COLOR), n - 1, id); assert.equal(p.stats.colors, 1, id); assert.equal(p.pieces.length, 1); assert.ok(p.stats.longest <= 7.2);
+    for (const a of at.slice(1)) assert.equal(p.cmds[a - 1].c, D.COLOR, id); /* each step starts right after a stop */
+    const r = (from, to) => { const v = p.cmds.slice(from, to).filter(q => q.c === D.ST).map(q => Math.hypot(q.x, q.y) / 10); return [Math.min(...v), Math.max(...v)]; };
+    const cut = p.pieces[0].paths[0].map(([x, y]) => Math.hypot(x - 20, y - 20)), edge = cut.reduce((a, b) => a + b) / cut.length;
+    assert.ok(Math.abs(r(0, at[1])[1] - edge) < 0.3, id + ' the outline is where the fabric goes');
+    assert.ok(r(p.objects[0].from, p.objects[0].to)[1] <= 15.6, id + ' stays on the shape');
+    if (method === 'trim') assert.ok(r(at[1], at[2])[1] < edge - 0.4, id + ' tacks inside the fabric edge');
+    if (finish !== 'raw') { const [a, b] = r(p.objects[0].from, p.objects[0].to); assert.ok(a < edge - 1.5 && b > edge + 0.3, `${id} edge ${edge} covered ${a} to ${b}`); }
+  }
+});
+test('applique fabric runs under sewn details but keeps open holes', () => {
+  const px = hole => picture(400, 400, (x, y) => { const r = Math.hypot(x - 200, y - 200); return r > 180 ? W : r > 60 ? R : hole; });
+  const run = (hole, first) => { const c = convert(px(hole), 400, 400, 80), red = label(c, R), l = [...c.labels].sort((a, b) => (b === red) - (a === red)); if (!first) l.reverse();
+    return S.plan(c.grid, c.sh, l.map(k => ({ label: k, color: '#' + k, set: { ...S.DEFAULTS, type: k === red ? 'applique' : 'fill' } }))); };
+  const a = run(Y, true); assert.equal(a.pieces[0].paths.length, 1); assert.equal(a.pieces[0].buried.length, 0); assert.equal(a.stats.colors, 2); assert.equal(count(a.cmds, D.COLOR), 3);
+  assert.equal(run(Y, false).pieces[0].buried.length, 1, 'details sewn before the fabric are reported');
+  assert.equal(run(W, true).pieces[0].paths.length, 2, 'open hole');
+});
+test('shapes too small for fabric are stitched, and narrow necks are covered', () => {
+  const c = sewn(20, 20, (x, y) => Math.hypot(x - 10, y - 10) < 2, { type: 'applique' }); assert.equal(c.plan.small, 1); assert.equal(c.plan.pieces.length, 0); assert.ok(c.plan.stats.stitches > 30);
+  const f = (x, y) => Math.hypot(x - 12, y - 15) < 9 || Math.hypot(x - 48, y - 15) < 9 || (Math.abs(y - 15) < 1.2 && x > 12 && x < 48), d = sewn(60, 30, f, { type: 'applique' }), o = d.plan.objects[0], at = new Set(d.plan.cmds.slice(o.from, o.to).filter(q => q.c === D.ST && Math.abs(q.x) < 60).map(q => Math.round(q.x / 10)));
+  assert.ok(at.size >= 12, 'neck columns sewn: ' + at.size);
+});
+test('cutting pattern: real size, every piece on a page, mirrored copy, valid PDF offsets', () => {
+  const sq = (w, h) => [[[5, 5], [5 + w, 5], [5 + w, 5 + h], [5, 5 + h]]], ps = [sq(60, 40), sq(100, 90), sq(220, 100), sq(200, 300)].map((paths, i) => ({ name: 'P' + i, paths })), pages = PT.layout(ps);
+  const items = pages.flatMap(p => p.items.map(q => ({ ...q, p }))); assert.equal(items.length, 4);
+  for (const q of items) assert.ok(q.x + q.w <= q.p.w - 5 && q.y + q.h <= q.p.h, q.name);
+  assert.deepEqual(items.filter(q => q.p.big).map(q => q.name), ['P3']); assert.equal(items.find(q => q.name === 'P2').h, 220);
+  const s = Buffer.from(PT.pdf(ps, 'Test (1)', 'note')).toString('latin1'); assert.equal(s.match(/\/Type\/Page\//g).length, 2 * pages.length);
+  s.slice(s.indexOf('xref')).match(/\d{10} 00000 n/g).forEach((l, i) => assert.ok(s.slice(+l.slice(0, 10)).startsWith(`${i + 1} 0 obj`)));
+});

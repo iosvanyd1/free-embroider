@@ -24,7 +24,8 @@ const TYPES = [
   ['outline', 'Satin outline', '<rect x="5" y="4" width="34" height="20" rx="8" stroke-width="5" stroke-dasharray="2 1.4"/>', 'Only the edge, in satin.'],
   ['run', 'Running outline', '<rect x="5" y="4" width="34" height="20" rx="8" stroke-dasharray="6 3"/>', 'One thin line around the shape.'],
   ['bean', 'Triple outline', '<rect x="5" y="4" width="34" height="20" rx="8" stroke-width="3" stroke-dasharray="7 2"/>', 'A bolder line, each stitch sewn three times.'],
-  ['center', 'Centre line', '<path d="M5 20c8-18 14 10 34-12" stroke-width="2.6" stroke-dasharray="6 2"/>', 'One triple line down the middle. Best for fine line art.']
+  ['center', 'Centre line', '<path d="M5 20c8-18 14 10 34-12" stroke-width="2.6" stroke-dasharray="6 2"/>', 'One triple line down the middle. Best for fine line art.'],
+  ['applique', 'Appliqué', '<path d="M9 7h26v14H9z" fill="currentColor" fill-opacity=".25" stroke="none"/><path d="M7 5h30v18H7z" stroke-width="3" stroke-dasharray="1.6 1.2"/>', 'A piece of fabric sewn on in place of a fill. The machine marks the spot, stops for the fabric, then sews the edge.']
 ];
 const NAMES = [['Black', '#000000'], ['White', '#ffffff'], ['Grey', '#808080'], ['Silver', '#c4c4c4'], ['Charcoal', '#3a3a3a'], ['Red', '#d8202a'], ['Dark red', '#8b1420'], ['Pink', '#f59ab5'], ['Hot pink', '#e6307f'], ['Orange', '#f0801e'], ['Peach', '#f8c8a4'], ['Yellow', '#f9d830'], ['Gold', '#c8982c'], ['Cream', '#f6ecd0'], ['Brown', '#6f4424'], ['Tan', '#c29a6c'], ['Green', '#2c9440'], ['Dark green', '#14502c'], ['Lime', '#96cc3c'], ['Teal', '#148a8a'], ['Sky blue', '#74bfec'], ['Blue', '#1e5cc0'], ['Navy', '#16264e'], ['Purple', '#6c3498'], ['Lilac', '#b89adc']];
 const SAMPLE = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 200 200"><path fill="#d8202a" d="M100 62C60 38 24 62 30 104c6 40 44 74 70 84 26-10 64-44 70-84 6-42-30-66-70-42z"/><path fill="#2c9440" d="M100 70C84 86 66 84 54 74c12-2 16-8 18-14-14 2-24-4-30-14 18-4 36-2 48 6-2-14-2-26 4-38l12 0c-4 12-4 24-2 38 12-8 34-12 54-6-6 10-16 16-32 14 4 6 10 12 20 14-14 10-32 12-46-4z"/><g fill="#f9d830"><ellipse cx="62" cy="100" rx="4" ry="6.500"/><ellipse cx="88" cy="106" rx="4" ry="6.500"/><ellipse cx="114" cy="106" rx="4" ry="6.500"/><ellipse cx="140" cy="100" rx="4" ry="6.500"/><ellipse cx="74" cy="128" rx="4" ry="6.500"/><ellipse cx="101" cy="132" rx="4" ry="6.500"/><ellipse cx="128" cy="128" rx="4" ry="6.500"/><ellipse cx="88" cy="154" rx="4" ry="6.500"/><ellipse cx="114" cy="154" rx="4" ry="6.500"/></g></svg>';
@@ -77,6 +78,8 @@ function busy(progress) {
 const settings = label => ({ ...Stitch.preset(PRESETS[S.preset] ? S.preset : 'balanced', S.fabric, S.thread), angle: label % 2 ? 135 : 45, ...(S.layers[label] || {}).set });
 const edited = () => Object.values(S.layers).some(q => Object.keys(q.set || {}).length) || S.shapes.some(q => Object.keys(q.set).some(k => k !== 'off'));
 const colorOf = l => (S.layers[l] || {}).color || hex(seg.colors[l]);
+/* fabric colour of an applique piece: its own, its colour's, or the artwork's */
+const fabOf = p => { const own = S.shapes.find(q => { const s = shapeAt(q.label, q.x, q.y); return s && s.id === p.id; }); return (own && own.set.fab) || settings(p.label).fab || hex(seg.colors[p.label]); };
 const isOn = l => { const q = S.layers[l] || {}; return q.on === undefined ? l !== seg.enclosed : q.on; };
 function shapeAt(label, x, y) {
   const X = Math.min(grid.W - 1, Math.max(0, Math.floor(x * grid.W))), Y = Math.min(grid.H - 1, Math.max(0, Math.floor(y * grid.H))), id = sh.id[Y * grid.W + X];
@@ -106,6 +109,7 @@ function build() {
   P = Stitch.plan(grid, sh, layers, s => special.get(s.id));
   P.colorAt = P.layerAt.map(q => ({ at: q.at, hex: colorOf(q.label), label: q.label }));
   if (!P.colorAt.length) P.colorAt = [{ at: 0, hex: '#000000' }];
+  P.laid = P.pieces.map(p => ({ at: p.at, hex: fabOf(p), paths: p.paths.map(q => q.map(([x, y]) => [(x - grid.widthMm / 2) * 10, (y - grid.heightMm / 2) * 10])) }));
   P.per = {}; P.colorAt.forEach((q, i) => { const end = i + 1 < P.colorAt.length ? P.colorAt[i + 1].at : P.cmds.length; let n = 0; for (let j = q.at; j < end; j++) if (P.cmds[j].c === ST) n++; P.per[q.label] = n; });
   let n = 0; P.nth = Uint32Array.from(P.cmds, c => (n += c.c === ST));
   stop(); pos = atEnd ? P.cmds.length : Math.min(pos, P.cmds.length);
@@ -210,7 +214,7 @@ function paint() {
     } else {
       const bg = buf.c.getContext('2d');
       if (buf.key !== key || n < buf.n) { buf.c.width = cv.width; buf.c.height = cv.height; buf.key = key; buf.v = v; buf.n = 0; }
-      if (n > buf.n) { Preview.stitches(bg, P.cmds, buf.n, n, P.colorAt, v, { ...o, thick: THREADS[S.thread].k }); buf.n = n; }
+      if (n > buf.n) { Preview.stitches(bg, P.cmds, buf.n, n, P.colorAt, v, { ...o, pieces: P.laid, thick: THREADS[S.thread].k }); buf.n = n; }
       g.drawImage(buf.c, 0, 0);
     }
     if (n < P.cmds.length && n > 0) { const c = P.cmds[n - 1], x = c.x * v.s + v.x, y = c.y * v.s + v.y; g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 1.5 * d; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 4 * d, y - 12 * d); g.lineTo(x - 4 * d, y - 40 * d); g.lineTo(x + 4 * d, y - 40 * d); g.lineTo(x + 4 * d, y - 12 * d); g.closePath(); g.fill(); g.stroke(); }
@@ -235,7 +239,7 @@ function play() {
   playing = requestAnimationFrame(tick);
 }
 function hopColor(dir) {
-  if (!P) return; stop(); const n = Math.min(pos, P.cmds.length), at = [...P.colorAt.map(c => c.at), P.cmds.length];
+  if (!P) return; stop(); const n = Math.min(pos, P.cmds.length), at = [...new Set([...P.colorAt.map(c => c.at), ...P.steps.map(c => c.at)])].sort((a, b) => a - b).concat(P.cmds.length);
   pos = dir > 0 ? at.find(a => a > n) ?? P.cmds.length : at.filter(a => a < n).pop() ?? 0; draw();
 }
 function setMode(m) { mode = m; for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === m); $('key').hidden = m !== 'heat'; $('shows').hidden = m === 'heat'; draw(); }
@@ -338,6 +342,7 @@ function panel() {
   if (!P) { /* nothing to show: no design, or it failed */
     for (const i of ['layers', 'types', 'opts', 'facts', 'bands']) $(i).replaceChildren();
     $('scope').textContent = 'Stitch settings'; $('scopeNote').textContent = ''; $('count').textContent = ''; $('scrub').max = $('scrub').value = 0;
+    $('applique').hidden = true;
     for (const i of ['omit', 'whole', 'reset', 'prevs', 'nexts']) $(i).hidden = true;
     $('checks').replaceChildren(el('li', { className: 'bad' }, buildErr || 'Nothing to stitch.')); return;
   }
@@ -369,6 +374,13 @@ function panel() {
   const pick = (k, n, list) => { const s = el('select', { id: 'o-' + k, onchange: e => edit(k, isNaN(+e.target.value) ? e.target.value : +e.target.value) }, ...list.map(([v, x]) => el('option', { value: v }, x))); s.value = set[k]; rows.push(el('label', {}, n, s)); };
   if (!set.passes) set.passes = eff === 'run' ? 1 : 3;
   slide('grow', 'Line thickness', -0.5, 1.5, 0.05, v => v ? `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)} mm per side` : 'As drawn');
+  if (set.type === 'applique' && has('applique')) {
+    pick('method', 'Fabric piece', [['trim', 'Trim in the hoop, after tacking'], ['precut', 'Cut first, using the pattern']]);
+    pick('finish', 'Edge stitch', [['satin', 'Satin, covers the raw edge'], ['zigzag', 'Zigzag, open and light'], ['blanket', 'Blanket stitch, hand-sewn look'], ['raw', 'Raw edge, one bold line']]);
+    if (set.finish !== 'raw') slide('awidth', 'Edge width', 2, 6, 0.1, v => v.toFixed(1) + ' mm');
+    rows.push(el('label', {}, 'Fabric colour, for the preview', el('input', { type: 'color', id: 'o-fab', value: set.fab || hex(seg.colors[sel.label]), onchange: e => edit('fab', e.target.value) })));
+    if (set.finish === 'satin') { slide('spacing', 'Row spacing (lower is denser)', 0.2, 1.5, 0.02, v => v.toFixed(2) + ' mm'); slide('pull', 'Pull compensation', 0, 0.8, 0.05, v => v.toFixed(2) + ' mm'); pick('underlay', 'Underlay', [[0, 'None'], [1, 'Light'], [2, 'Medium'], [3, 'Heavy']]); }
+  }
   if (has('run', 'bean', 'center', 'bean-center')) pick('passes', 'Line weight', [[1, 'Light, one pass'], [3, 'Bold, three passes'], [5, 'Extra bold, five passes']]);
   if (has('fill', 'border', 'satin', 'contour')) pick('cover', 'Coverage', [[1, 'Standard'], [2, 'Full, closer rows'], [3, 'Double, two layers']]);
   if (has('fill', 'satin')) pick('edge', 'Edges', [[1, 'Sharp, with an edge line'], [0, 'Soft, no edge line']]);
@@ -386,7 +398,7 @@ function panel() {
   $('reset').disabled = one ? !q : !Object.keys((S.layers[sel.label] || {}).set || {}).length;
   if (keep && $(keep) && document.activeElement !== $(keep)) { let k = $(keep); if (k.disabled && /^[ud]\d/.test(keep)) k = $((keep[0] === 'u' ? 'd' : 'u') + keep.slice(1)); k.focus({ preventScroll: true }); }
 
-  const s = P.stats, h = hoop(), min = s.stitches / (h.spm * 0.7) + Math.max(0, s.colors - 1) * 1.5 + s.trims * 0.1;
+  const s = P.stats, h = hoop(), min = s.stitches / (h.spm * 0.7) + Math.max(0, s.colors - 1) * 1.5 + s.trims * 0.1 + (P.steps.length - s.colors) * 2;
   $('facts').replaceChildren(...[['Sewn size', `${show(s.width)} × ${show(s.height)} ${S.unit}`], ['Stitches', s.stitches.toLocaleString()], ['Time, about', min < 60 ? `${Math.max(1, Math.round(min))} min` : `${Math.floor(min / 60)} h ${Math.round(min % 60)} min`], ['Threads', s.colors], ['Trims', s.trims], ['Top thread', `${s.threadM.toFixed(1)} m`]].map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, String(b)))));
   const C = [], over = Math.max(-s.box[0], s.box[2]) > h.w * 5 || Math.max(-s.box[1], s.box[3]) > h.h * 5;
   const say = (bad, good, text) => C.push(bad ? [good === null ? 'tip' : 'bad', text] : good ? ['', good] : null);
@@ -400,6 +412,10 @@ function panel() {
   if (P.objects.length > 350) say(true, null, `${P.objects.length} separate shapes. This looks like a photo or shaded picture; try fewer colours.`);
   if (s.colors > 8) say(true, null, `${s.colors} threads means ${s.colors - 1} thread changes by hand on a single-needle machine.`);
   if (S.order.includes(seg.enclosed) && !isOn(seg.enclosed)) say(true, null, 'Background colour inside the design is left as bare fabric. Tick "Enclosed background" to stitch it.');
+  if (P.pieces.length) say(true, null, 'Appliqué needs the machine to stop at every colour change. Try it on scrap fabric first.');
+  if (P.small) say(true, null, `${P.small} ${P.small === 1 ? 'shape is' : 'shapes are'} too small for fabric (under 6 mm) and will be stitched instead.`);
+  for (const p of P.pieces) if (p.buried.length) { const under = [...new Set(p.buried.map(id => threadName(colorOf(sh.list[id].label)).toLowerCase()))].join(' and '); say(true, '', `The ${threadName(colorOf(p.label)).toLowerCase()} fabric would cover the ${under} stitches. Move ${threadName(colorOf(p.label))} above ${under} in Thread colours.`); }
+  $('applique').hidden = !P.pieces.length; $('steps').replaceChildren(...stepList().map(t => el('li', {}, t)));
   $('checks').replaceChildren(...C.filter(Boolean).map(([c, t2]) => el('li', { className: c }, t2)));
 
   const tot = P.cmds.length || 1; $('scrub').max = P.cmds.length;
@@ -408,16 +424,31 @@ function panel() {
 }
 
 /* ---------- save ---------- */
+/* the machine's stops in plain words */
+function stepList() {
+  return P.steps.map((q, i) => {
+    const nm = threadName(colorOf(q.label)).toLowerCase(), mine = P.pieces.filter(p => p.label === q.label), pcs = `${q.n} fabric ${q.n === 1 ? 'piece' : 'pieces'}`;
+    if (q.kind === 'thread') return `${i ? 'Machine stops. Change to' : 'Start with'} ${nm} thread.${mine.length ? ' It sews an outline showing where the fabric goes.' : ''}`;
+    if (q.kind === 'trim') return 'Machine stops. Take the hoop off but keep the fabric in it. Trim close to the stitches, within 1 mm. Put the hoop back and sew the edge.';
+    const cut = mine.filter(p => p.method === 'precut').length;
+    return `Machine stops. Lay ${pcs} (${threadName(fabOf(mine[0])).toLowerCase()}) over the outline${cut === mine.length ? ', cut from the pattern, and hold with a little spray adhesive' : cut ? '. Pre-cut pieces go on the line, the others overlap it by 10 mm' : ', about 10 mm bigger all round'}. Continue to tack ${q.n === 1 ? 'it' : 'them'} down${cut === mine.length ? ' and sew the edge' : ''}.`;
+  });
+}
+function cutPattern() {
+  const seen = {}, pre = P.pieces.every(p => p.method === 'precut');
+  return Pattern.pdf(P.pieces.map(p => { const nm = threadName(fabOf(p)); seen[nm] = (seen[nm] || 0) + 1; return { name: `${nm} ${seen[nm]}`, paths: p.paths }; }), name, pre ? 'Cut on the line.' : 'The line is where the fabric is stitched to. For trimming in the hoop, cut about 10 mm bigger all round.');
+}
 function threadList() {
   const h = hoop(), s = P.stats, seq = []; P.colorAt.forEach(c => { const l = seq[seq.length - 1]; if (l && l.hex === c.hex) l.n += P.per[c.label]; else seq.push({ hex: c.hex, n: P.per[c.label] }); });
   return [`${name}: thread order`, '', ...seq.map((c, i) => `${i + 1}. ${threadName(c.hex)} (${c.hex})  ${c.n} stitches`), '',
     `Size: ${(s.width).toFixed(1)} x ${(s.height).toFixed(1)} mm`, `Hoop: ${h.name}`, `Preset: ${PRESETS[S.preset].name}${edited() ? ', with changes' : ''}`, `Fabric: ${FABRICS[S.fabric].name}. Use ${FABRICS[S.fabric].backing}.`, `Thread: ${THREADS[S.thread].name}. ${THREADS[S.thread].note}`, `Stitches: ${s.stitches}`, '',
+    ...(P.pieces.length ? ['Applique steps:', ...stepList().map((t, i) => `${i + 1}. ${t}`), ''] : []),
     'DST files hold no colours, so the machine screen may show different ones.', 'Follow this list when it stops for a thread change.', ''].join('\r\n');
 }
 async function picture() {
   const s = P.stats, k = Math.min(1400 / Math.max(s.width, s.height, 1), 24) / 10, c = document.createElement('canvas'); c.width = s.width * 10 * k + 60; c.height = s.height * 10 * k + 60;
   const g = c.getContext('2d'); g.fillStyle = S.fabcol; g.fillRect(0, 0, c.width, c.height);
-  Preview.stitches(g, P.cmds, 0, P.cmds.length, P.colorAt, { s: k, x: 30 - s.box[0] * k, y: 30 - s.box[1] * k }, { mode: 'real', thick: THREADS[S.thread].k });
+  Preview.stitches(g, P.cmds, 0, P.cmds.length, P.colorAt, { s: k, x: 30 - s.box[0] * k, y: 30 - s.box[1] * k }, { mode: 'real', pieces: P.laid, thick: THREADS[S.thread].k });
   return new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
 }
 /* where files go: 'local' is a normal download; on claude.ai it is 'wait' until the page is told, then an object or 'none' */
@@ -425,15 +456,30 @@ let host = window.claude?.use ? 'wait' : 'local', saving = false;
 function syncSave() {
   $('save').disabled = saving || host === 'wait' || host === 'none' || !P || !P.stats.stitches;
   $('save').textContent = host === 'local' ? 'Download DST' : saving ? 'Saving…' : host === 'wait' ? 'Preparing download…' : host === 'none' ? 'Saving not available here' : 'Download ZIP with DST';
+  if (host === 'local' && P && P.pieces.length) $('save').textContent = 'Download ZIP with DST';
+  $('pattern').disabled = $('save').disabled;
+}
+const give = (data, file) => { const a = el('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' })), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+const fileBase = () => name.normalize('NFD').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'design';
+async function savePattern() {
+  if (saving) return; if (stale) rebuild();
+  if (host === 'wait' || host === 'none' || !P || !P.pieces.length) return;
+  const file = fileBase() + '-cutting-pattern.pdf'; if (host === 'local') return give(cutPattern(), file);
+  saving = true; openErr = ''; busy(''); syncSave();
+  try { await host.save({ filename: file, data: cutPattern() }); } catch (e) { if (e?.code !== 'declined') { openErr = 'The pattern could not be saved on its own here. It is also inside the ZIP.'; busy(''); } }
+  saving = false; syncSave();
 }
 async function save() {
   if (saving) return;
   if (stale) rebuild(); /* a change made a moment ago must be in the file */
   if (host === 'wait' || host === 'none' || !P || !P.stats.stitches) return;
-  const base = name.normalize('NFD').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'design', dst = DST.write(P.cmds, base);
-  if (host === 'local') { const a = el('a', { href: URL.createObjectURL(new Blob([dst], { type: 'application/octet-stream' })), download: base + '.dst' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
+  const base = fileBase(), dst = DST.write(P.cmds, base);
+  if (host === 'local' && !P.pieces.length) return give(dst, base + '.dst');
   saving = true; openErr = ''; busy(''); syncSave();
-  try { await host.save({ filename: base + '-embroidery.zip', data: DST.zip([{ name: base + '.dst', data: dst }, { name: base + '-threads.txt', data: threadList() }, { name: base + '-preview.png', data: await picture() }]) }); }
+  try {
+    const zip = DST.zip([{ name: base + '.dst', data: dst }, { name: base + '-threads.txt', data: threadList() }, { name: base + '-preview.png', data: await picture() }, ...(P.pieces.length ? [{ name: base + '-cutting-pattern.pdf', data: cutPattern() }] : [])]);
+    if (host === 'local') give(zip, base + '-embroidery.zip'); else await host.save({ filename: base + '-embroidery.zip', data: zip });
+  }
   catch (e) { if (e?.code !== 'declined') { openErr = 'The file could not be saved here. Open this page in a computer browser and try again.'; busy(''); } }
   saving = false; syncSave();
 }
@@ -445,7 +491,7 @@ for (const k of ['30', '40', '60']) $('thread').append(el('option', { value: k }
 $('ncol').append(el('option', { value: 0 }, 'Automatic')); for (let i = 1; i <= 15; i++) $('ncol').append(el('option', { value: i }, i));
 $('open').onclick = () => $('file').click();
 $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
-$('save').onclick = save;
+$('save').onclick = save; $('pattern').onclick = savePattern;
 $('undo').onclick = () => step(past, future); $('redo').onclick = () => step(future, past);
 $('hoop').onchange = e => { view.fit = true; change(() => { S.hoop = e.target.value; }); };
 $('presets').append(...Object.keys(PRESETS).map(presetCard));

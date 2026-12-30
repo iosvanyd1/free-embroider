@@ -7,7 +7,7 @@ Turns PNG, JPG, WebP and SVG artwork into Tajima `.dst` files for embroidery mac
 1. Download this repository and open `index.html`.
 2. Drop in a picture. Flat-colour logos and clip art work best; photos do not.
 3. Pick the machine's hoop and the fabric.
-4. Check the preview, change stitch types if needed, and press **Download DST**.
+4. Check the preview, change stitch types if needed, and press **Download DST** (a ZIP when the design has appliqué).
 5. Copy the file to the machine's USB drive. DST files hold no colours, so follow the thread order shown in the app.
 
 Sew a test on scrap fabric first.
@@ -16,6 +16,7 @@ Sew a test on scrap fabric first.
 
 - **Presets:** balanced, fast, best quality, small lettering, full coverage, soft and light, patch or badge, outline only. Each one adapts to the chosen fabric, and shows a sewn sample, what it is good for and which fabrics suit it.
 - **Stitch types:** automatic, tatami fill (five patterns), satin column, contour fill, fill with satin edge, satin outline, running outline, triple outline, centre line. Set per colour, or click one shape to change only that shape.
+- **Appliqué:** sew a cut piece of fabric on instead of filling with stitches. The machine sews an outline, stops for the fabric, tacks it down, stops for trimming (or uses pieces cut beforehand), then sews a satin, zigzag, blanket or raw edge. Includes a real-size cutting pattern (PDF, with a mirrored copy) and the steps in plain words. The machine must stop at every colour change.
 - **Lines and coverage:** line thickness, line weight (one, three or five passes), standard, full or double coverage, and an edge line that keeps lettering sharp.
 - **Settings:** angle, row spacing, stitch length, edge width, pull compensation, underlay, with starting values for six fabrics and for 30, 40 and 60 wt thread.
 - **Preview:** realistic thread, plain stitches, needle density, original artwork, jumps, needle points, and a stitch-out simulator.
@@ -34,6 +35,7 @@ Sew a test on scrap fabric first.
 | `js/trace.js` | picture to flat colour shapes |
 | `js/stitch.js` | shapes to stitches |
 | `js/dst.js` | DST and ZIP writing |
+| `js/pattern.js` | cutting pattern PDF for appliqué |
 | `js/preview.js` | drawing stitches |
 | `js/app.js` | the interface |
 

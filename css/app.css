@@ -65,6 +65,7 @@ aside input[type=color]{width:44px}
 #types [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #types svg{width:44px;height:28px;fill:none;stroke:currentColor;stroke-width:1.6}
 #opts label{margin:8px 0}#opts .val{display:flex;justify-content:space-between;color:var(--soft);font-size:14px}#opts .val b{color:var(--ink)}
+#steps{margin:0 0 12px;padding-left:22px}#steps li{padding:3px 0}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 dl{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:0 0 12px}dt{color:var(--soft);font-size:13px}dd{margin:0;font-weight:800;font-size:18px;font-variant-numeric:tabular-nums}
 #checks{list-style:none;padding:0;margin:0;font-size:15px}#checks li{padding:4px 0}#checks li::before{content:"OK";font-weight:800;color:var(--ok);margin-right:8px}#checks .bad::before{content:"Fix";color:var(--bad)}#checks .tip::before{content:"Note";color:var(--soft)}
