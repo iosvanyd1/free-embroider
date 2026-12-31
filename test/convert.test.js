@@ -224,3 +224,30 @@ test('cutting pattern: real size, every piece on a page, mirrored copy, valid PD
   const s = Buffer.from(PT.pdf(ps, 'Test (1)', 'note')).toString('latin1'); assert.equal(s.match(/\/Type\/Page\//g).length, 2 * pages.length);
   s.slice(s.indexOf('xref')).match(/\d{10} 00000 n/g).forEach((l, i) => assert.ok(s.slice(+l.slice(0, 10)).startsWith(`${i + 1} 0 obj`)));
 });
+
+/* ---------- added layers ---------- */
+const lined = (type, pts, w) => { const c = sewn(40, 40, (x, y) => pts.slice(1).some((b, i) => { const a = pts[i], X = b[0] - a[0], Y = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * X + (y - a[1]) * Y) / (X * X + Y * Y))); return Math.hypot(x - a[0] - X * t, y - a[1] - Y * t) < w / 2; }), {}); return S.plan(c.grid, c.sh, [{ label: c.sh.list[0].label, color: '#000000', set: { ...S.DEFAULTS, type, line: pts, lineWidth: w } }]); };
+test('a drawn line is sewn along itself, also where it crosses itself', () => {
+  const pts = [[5, 10], [35, 30], [35, 10], [5, 30]];
+  for (const type of ['run', 'bean', 'satin', 'auto']) {
+    const p = lined(type, pts, 3), st = p.cmds.filter(q => q.c === D.ST), thin = type === 'run' || type === 'bean'; assert.ok(p.stats.longest <= 7.2, type);
+    assert.equal(p.objects[0].type, type === 'auto' ? 'satin' : type); assert.equal(p.stats.trims, 0, type);
+    for (const q of st) { const x = q.x / 10 + 20, y = q.y / 10 + 20, off = Math.min(...pts.slice(1).map((b, i) => { const a = pts[i], X = b[0] - a[0], Y = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * X + (y - a[1]) * Y) / (X * X + Y * Y))); return Math.hypot(x - a[0] - X * t, y - a[1] - Y * t); })); assert.ok(off < (thin ? 0.3 : 1.9), `${type} ${off}`); }
+    for (const [x, y] of pts) assert.ok(st.some(q => Math.hypot(q.x / 10 + 20 - x, q.y / 10 + 20 - y) < 2), `${type} reaches every corner`);
+  }
+});
+test('joined plans keep their places, stops and counts', () => {
+  const mk = (color, set = {}) => { const c = sewn(20, 20, (x, y) => Math.hypot(x - 10, y - 10) < 8, {}); return S.plan(c.grid, c.sh, [{ label: c.sh.list[0].label, color, set: { ...S.DEFAULTS, ...set } }]); };
+  const a = mk('#ff0000'), b = mk('#0000ff'), f = mk('#0000ff', { type: 'applique' }), j = S.join([{ plan: a, dx: -300, dy: 0 }, { plan: b, dx: 300, dy: 50 }, { plan: b, dx: 0, dy: 0 }, { plan: f, dx: 0, dy: 300 }]);
+  assert.equal(j.stats.stitches, a.stats.stitches + 2 * b.stats.stitches + f.stats.stitches); assert.equal(j.stats.colors, 2); assert.equal(count(j.cmds, D.COLOR), 1 + 2);
+  assert.deepEqual(j.steps.map(q => q.kind), ['thread', 'thread', 'fabric', 'trim']); for (const q of j.steps.slice(1)) assert.equal(j.cmds[q.at - 1].c, D.COLOR);
+  assert.ok(Math.abs(j.stats.box[0] + 380) < 6 && Math.abs(j.stats.box[2] - 380) < 6); assert.equal(j.pieces[0].dy, 300); assert.equal(j.objects.length, 4);
+  const back = D.read(D.write(j.cmds, 'x')).filter(q => q.c === D.ST); assert.equal(back.length, j.stats.stitches);
+  assert.equal(S.join([]).stats.stitches, 0);
+});
+test('splitting a picture around an added layer still knows what was sewn before', () => {
+  const c = convert(picture(400, 400, (x, y) => { const r = Math.hypot(x - 200, y - 200); return r > 180 ? W : r > 60 ? R : Y; }), 400, 400, 80), red = label(c, R), dot = c.labels.find(l => l !== red);
+  const la = [dot, red].map(k => ({ label: k, color: '#' + k, set: { ...S.DEFAULTS, type: k === red ? 'applique' : 'fill' } }));
+  assert.equal(S.plan(c.grid, c.sh, [la[1]], null, { layers: la, before: [dot] }).pieces[0].buried.length, 1);
+  assert.equal(S.plan(c.grid, c.sh, [la[1]], null, { layers: la, before: [] }).pieces[0].buried.length, 0);
+});
