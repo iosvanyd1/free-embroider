@@ -620,8 +620,9 @@ const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 
   method: 'trim', finish: 'satin', awidth: 3.5 }; /* these three: applique */
 const LEAST_PIECE = 6; /* mm; narrower fabric cannot be held and cut cleanly */
 
-/* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape.
-   steps: what the person does, in order; every step after the first is one stop of the machine.
+/* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop, unless the next one starts an applique. override(shape) returns extra settings or null; {off:true} skips a shape.
+   steps: the blocks of the file, in order; every step after the first is one stop of the machine, sewn as a colour change.
+     kind: 'thread' (same: the thread stays on; outline: it starts with the applique outline), 'fabric' (tack-down), 'trim' or 'edge' (border, after trimming or not).
    part: set when these layers are only some of the design's: {layers: all of them, before: labels sewn earlier}.
    pieces: applique fabric, {id, label, at: first command sewn on top of it, paths in mm, method, buried: shapes sewn too early}. */
 function plan(grid, sh, layers, override, part) {
@@ -666,9 +667,6 @@ function plan(grid, sh, layers, override, part) {
   for (const la of layers) {
     let todo = sh.list.filter(s => s.label === la.label).map(s => ({ s, o: setOf(la, s) })).filter(q => !q.o.off);
     if (!todo.length) continue;
-    if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; if (!la.color || la.color !== thread) { cmds.push({ x: 0, y: 0, c: COLOR }); steps.push({ kind: 'thread', label: la.label, at: cmds.length }); } }
-    else steps.push({ kind: 'thread', label: la.label, at: 0 });
-    first = false; thread = la.color; layerAt.push({ label: la.label, at: cmds.length, color: la.color });
     const app = [];
     todo = todo.filter(q => {
       if (q.o.type !== 'applique') return true;
@@ -676,12 +674,19 @@ function plan(grid, sh, layers, override, part) {
       if (R.half * 2 < LEAST_PIECE) { q.o = { ...q.o, type: 'auto' }; small++; return true; }
       app.push({ ...q, R, a: applique(R, q.o) }); return false;
     });
+    const same = !first && !!la.color && la.color === thread, outline = app.length > 0;
+    if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; }
+    if (first || !same || outline) { /* an applique outline is a block of its own, also in the thread already on the machine */
+      if (!first) cmds.push({ x: 0, y: 0, c: COLOR }); if (same) extra++;
+      steps.push({ kind: 'thread', label: la.label, at: cmds.length, same, outline });
+    }
+    first = false; thread = la.color; layerAt.push({ label: la.label, at: cmds.length, color: la.color });
     if (app.length) {
       const halt = kind => { stop(); cmds.push({ x: 0, y: 0, c: TRIM }, { x: 0, y: 0, c: COLOR }); trims++; extra++; steps.push({ kind, label: la.label, n: app.length, at: cmds.length }); };
       const round = part => { for (const q of app) { const from = cmds.length; q.a[part](pos).forEach((g, i) => go(g, i ? q.R : null)); q.from = from; } };
       round('place'); halt('fabric');
       for (const { s, R, a, o } of app) pieces.push({ id: s.id, label: s.label, at: cmds.length, paths: a.paths, method: o.method, buried: [...R.over].filter(id => done.has(id)) });
-      round('tack'); if (app.some(q => q.o.method === 'trim')) halt('trim');
+      round('tack'); halt(app.some(q => q.o.method === 'trim') ? 'trim' : 'edge');
       for (const q of app) {
         const from = cmds.length; q.a.cover(pos).forEach((g, i) => go(g, i ? q.R : null)); done.add(q.s.id);
         objects.push({ id: q.s.id, label: q.s.label, type: 'applique', from, to: cmds.length, width: q.R.half * 2, area: q.R.area });
@@ -711,12 +716,12 @@ function join(parts) {
   const cmds = [], objects = [], layerAt = [], steps = [], pieces = []; let small = 0, extra = 0, trims = 0, thread = null;
   for (const { plan: p, dx, dy } of parts) {
     small += p.small; if (!p.cmds.length) continue;
-    const l = cmds[cmds.length - 1], same = l && p.layerAt[0].color && p.layerAt[0].color === thread;
-    if (l) { cmds.push({ x: l.x, y: l.y, c: TRIM }); trims++; if (!same) cmds.push({ x: l.x, y: l.y, c: COLOR }); }
+    const l = cmds[cmds.length - 1], same = !!l && !!p.layerAt[0].color && p.layerAt[0].color === thread, joined = same && !p.steps[0].outline;
+    if (l) { cmds.push({ x: l.x, y: l.y, c: TRIM }); trims++; if (!joined) cmds.push({ x: l.x, y: l.y, c: COLOR }); if (same && !joined) extra++; }
     const n = cmds.length; for (const c of p.cmds) cmds.push({ x: c.x + dx, y: c.y + dy, c: c.c });
     for (const o of p.objects) objects.push({ ...o, from: o.from + n, to: o.to + n });
     for (const q of p.layerAt) layerAt.push({ ...q, at: q.at + n });
-    p.steps.forEach((q, i) => { if (i || !same) steps.push({ ...q, at: q.at + n }); });
+    p.steps.forEach((q, i) => { if (i || !joined) steps.push({ ...q, at: q.at + n, same: i ? q.same : same }); });
     for (const q of p.pieces) pieces.push({ ...q, at: q.at + n, dx, dy, cx: p.cx, cy: p.cy });
     trims += p.stats.trims; extra += p.extra; thread = p.layerAt[p.layerAt.length - 1].color;
   }

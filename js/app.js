@@ -148,6 +148,7 @@ function build() {
   if (!P.colorAt.length) P.colorAt = [{ at: 0, hex: '#000000' }];
   P.laid = P.pieces.map(p => ({ at: p.at, hex: fabOf(p), paths: p.paths.map(q => q.map(([x, y]) => [(x - p.cx) * 10 + p.dx, (y - p.cy) * 10 + p.dy])) }));
   P.per = {}; P.colorAt.forEach((q, i) => { const end = i + 1 < P.colorAt.length ? P.colorAt[i + 1].at : P.cmds.length; let n = 0; for (let j = q.at; j < end; j++) if (P.cmds[j].c === ST) n++; P.per[q.label] = n; });
+  P.steps.forEach((q, i) => { const end = i + 1 < P.steps.length ? P.steps[i + 1].at : P.cmds.length; q.sewn = 0; for (let j = q.at; j < end; j++) if (P.cmds[j].c === ST) q.sewn++; });
   let n = 0; P.nth = Uint32Array.from(P.cmds, c => (n += c.c === ST));
   stop(); pos = atEnd ? P.cmds.length : Math.min(pos, P.cmds.length);
   buf.key = ''; panel(); draw();
@@ -273,6 +274,7 @@ function paintDesign(g, v, d) {
   }
   $('scrub').value = n;
   $('count').textContent = `${(n ? P.nth[n - 1] : 0).toLocaleString()} of ${P.stats.stitches.toLocaleString()} stitches`;
+  if (P.pieces.length) { const i = Math.max(0, P.steps.findLastIndex(q => q.at < Math.max(n, 1))); $('count').textContent += `. Step ${i + 1} of ${P.steps.length}: ${stepName(P.steps[i])}`; }
 }
 
 /* ---------- added layers on the canvas ---------- */
@@ -488,7 +490,7 @@ function panel() {
     const move = d => change(() => { const o = S.order; [o[i], o[i + d]] = [o[i + d], o[i]]; });
     return el('li', { className: (sel.label === l ? 'on ' : '') + (on ? '' : 'off') },
       el('input', { type: 'color', id: 'c' + l, value: c, 'aria-label': isItem(l) ? `Thread colour of ${nm}` : `Thread colour ${i + 1}`, onchange: e => change(() => { S.layers[l] = { ...S.layers[l], color: e.target.value }; }) }),
-      el('button', { className: 'pick', id: 'p' + l, 'aria-pressed': sel.label === l, onclick: () => { sel = { label: l }; setTool('select'); panel(); draw(); } }, nm, el('small', {}, on ? `${isItem(l) ? threadName(c) + ', ' : ''}${typeName(set.type, l)}, ${(P.per[l] || 0).toLocaleString()} stitches` : 'Not stitched')),
+      el('button', { className: 'pick', id: 'p' + l, 'aria-pressed': sel.label === l, onclick: () => { sel = { label: l }; setTool('select'); panel(); draw(); } }, nm, el('small', {}, on ? `${isItem(l) ? threadName(c) + ', ' : ''}${typeName(set.type, l)}, ${P.pieces.some(p => p.label === l) ? '3 steps, ' : ''}${(P.per[l] || 0).toLocaleString()} stitches` : 'Not stitched')),
       el('input', { type: 'checkbox', id: 'k' + l, checked: on, title: 'Stitch this colour', 'aria-label': `Stitch ${nm}`, onchange: e => change(() => { S.layers[l] = { ...S.layers[l], on: e.target.checked }; }) }),
       el('button', { className: 'mv', id: 'u' + l, disabled: !i, title: 'Sew earlier', 'aria-label': `Sew ${nm} earlier`, onclick: () => move(-1) }, '↑'),
       el('button', { className: 'mv', id: 'd' + l, disabled: i === S.order.length - 1, title: 'Sew later', 'aria-label': `Sew ${nm} later`, onclick: () => move(1) }, '↓'));
@@ -550,19 +552,23 @@ function panel() {
   $('checks').replaceChildren(...C.filter(Boolean).map(([c, t2]) => el('li', { className: c }, t2)));
 
   const tot = P.cmds.length || 1; $('scrub').max = P.cmds.length;
-  $('bands').replaceChildren(...P.colorAt.map((c, i) => { const b = el('div'); b.style.background = c.hex; b.style.width = ((i + 1 < P.colorAt.length ? P.colorAt[i + 1].at : tot) - c.at) / tot * 100 + '%'; return b; }));
+  const cuts = new Map(P.colorAt.map(c => [c.at, { at: c.at, hex: c.hex }])); for (const q of P.steps) cuts.set(q.at, { at: q.at, hex: colorOf(q.label), stop: q.at > 0, name: stepName(q) });
+  $('bands').replaceChildren(...[...cuts.values()].sort((a, b) => a.at - b.at).map((c, i, all) => { const b = el('div', { className: c.stop ? 'stop' : '', title: c.name || '' }); b.style.background = c.hex; b.style.width = ((i + 1 < all.length ? all[i + 1].at : tot) - c.at) / tot * 100 + '%'; return b; }));
   syncSave();
 }
 
 /* ---------- save ---------- */
+/* what one block of the file is */
+const stepName = q => threadName(colorOf(q.label)) + (q.kind === 'fabric' ? ', appliqué tack-down' : q.kind !== 'thread' ? ', appliqué border' : q.outline ? ', appliqué outline' : '');
 /* the machine's stops in plain words */
 function stepList() {
   return P.steps.map((q, i) => {
     const nm = threadName(colorOf(q.label)).toLowerCase(), mine = P.pieces.filter(p => p.label === q.label), pcs = `${q.n} fabric ${q.n === 1 ? 'piece' : 'pieces'}`;
-    if (q.kind === 'thread') return `${i ? 'Machine stops. Change to' : 'Start with'} ${nm} thread.${mine.length ? ' It sews an outline showing where the fabric goes.' : ''}`;
-    if (q.kind === 'trim') return 'Machine stops. Take the hoop off but keep the fabric in it. Trim close to the stitches, within 1 mm. Put the hoop back and sew the edge.';
+    if (q.kind === 'thread') return `${q.outline ? 'Outline. ' : ''}${!i ? 'Start with' : q.same ? 'Machine stops. Keep the' : 'Machine stops. Change to'} ${nm} thread.${q.outline ? ' It sews an outline showing where the fabric goes.' : ''}`;
+    if (q.kind === 'edge') return 'Border. Machine stops. Check that the fabric lies flat and covers the outline. Keep the same thread and sew the edge.';
+    if (q.kind === 'trim') return 'Border. Machine stops. Take the hoop off but keep the fabric in it. Trim close to the stitches, within 1 mm. Put the hoop back, keep the same thread and sew the edge.';
     const cut = mine.filter(p => p.method === 'precut').length;
-    return `Machine stops. Lay ${pcs} (${threadName(fabOf(mine[0])).toLowerCase()}) over the outline${cut === mine.length ? ', cut from the pattern, and hold with a little spray adhesive' : cut ? '. Pre-cut pieces go on the line, the others overlap it by 10 mm' : ', about 10 mm bigger all round'}. Continue to tack ${q.n === 1 ? 'it' : 'them'} down${cut === mine.length ? ' and sew the edge' : ''}.`;
+    return `Tack-down. Machine stops. Lay ${pcs} (${threadName(fabOf(mine[0])).toLowerCase()}) over the outline${cut === mine.length ? ', cut from the pattern, and hold with a little spray adhesive' : cut ? '. Pre-cut pieces go on the line, the others overlap it by 10 mm' : ', about 10 mm bigger all round'}. Continue to tack ${q.n === 1 ? 'it' : 'them'} down with the same thread.`;
   });
 }
 function cutPattern() {
@@ -570,8 +576,8 @@ function cutPattern() {
   return Pattern.pdf(P.pieces.map(p => { const nm = threadName(fabOf(p)); seen[nm] = (seen[nm] || 0) + 1; return { name: `${nm} ${seen[nm]}`, paths: p.paths }; }), title().replace(/\s+/g, ' '), pre ? 'Cut on the line.' : 'The line is where the fabric is stitched to. For trimming in the hoop, cut about 10 mm bigger all round.');
 }
 function threadList() {
-  const h = hoop(), s = P.stats, seq = []; P.colorAt.forEach(c => { const l = seq[seq.length - 1]; if (l && l.hex === c.hex) l.n += P.per[c.label]; else seq.push({ hex: c.hex, n: P.per[c.label] }); });
-  return [`${title().replace(/\s+/g, ' ')}: thread order`, '', ...seq.map((c, i) => `${i + 1}. ${threadName(c.hex)} (${c.hex})  ${c.n} stitches`), '',
+  const h = hoop(), s = P.stats;
+  return [`${title().replace(/\s+/g, ' ')}: thread order`, '', ...P.steps.map((q, i) => `${i + 1}. ${stepName(q).replace('appliqué', 'applique')} (${colorOf(q.label)})  ${q.sewn} stitches`), '',
     `Size: ${(s.width).toFixed(1)} x ${(s.height).toFixed(1)} mm`, `Hoop: ${h.name}`, `Preset: ${PRESETS[S.preset].name}${edited() ? ', with changes' : ''}`, `Fabric: ${FABRICS[S.fabric].name}. Use ${FABRICS[S.fabric].backing}.`, `Thread: ${THREADS[S.thread].name}. ${THREADS[S.thread].note}`, `Stitches: ${s.stitches}`, '',
     ...(P.pieces.length ? ['Applique steps:', ...stepList().map((t, i) => `${i + 1}. ${t}`), ''] : []),
     'DST files hold no colours, so the machine screen may show different ones.', 'Follow this list when it stops for a thread change.', ''].join('\r\n');

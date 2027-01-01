@@ -191,16 +191,25 @@ const count = (cmds, c) => cmds.filter(q => q.c === c).length;
 test('applique: outline, stop for fabric, tack, stop to trim, then cover the edge', () => {
   const disc = (x, y) => Math.hypot(x - 20, y - 20) < 15;
   for (const finish of ['satin', 'zigzag', 'blanket', 'raw']) for (const method of ['trim', 'precut']) {
-    const c = sewn(40, 40, disc, { type: 'applique', finish, method }), p = c.plan, at = p.steps.map(s => s.at), n = method === 'trim' ? 3 : 2, id = finish + method;
-    assert.deepEqual(p.steps.map(s => s.kind), ['thread', 'fabric', 'trim'].slice(0, n), id);
+    const c = sewn(40, 40, disc, { type: 'applique', finish, method }), p = c.plan, at = p.steps.map(s => s.at), n = 3, id = finish + method;
+    assert.deepEqual(p.steps.map(s => s.kind), ['thread', 'fabric', method === 'trim' ? 'trim' : 'edge'], id);
     assert.equal(count(p.cmds, D.COLOR), n - 1, id); assert.equal(p.stats.colors, 1, id); assert.equal(p.pieces.length, 1); assert.ok(p.stats.longest <= 7.2);
     for (const a of at.slice(1)) assert.equal(p.cmds[a - 1].c, D.COLOR, id); /* each step starts right after a stop */
     const r = (from, to) => { const v = p.cmds.slice(from, to).filter(q => q.c === D.ST).map(q => Math.hypot(q.x, q.y) / 10); return [Math.min(...v), Math.max(...v)]; };
     const cut = p.pieces[0].paths[0].map(([x, y]) => Math.hypot(x - 20, y - 20)), edge = cut.reduce((a, b) => a + b) / cut.length;
     assert.ok(Math.abs(r(0, at[1])[1] - edge) < 0.3, id + ' the outline is where the fabric goes');
     assert.ok(r(p.objects[0].from, p.objects[0].to)[1] <= 15.6, id + ' stays on the shape');
-    if (method === 'trim') assert.ok(r(at[1], at[2])[1] < edge - 0.4, id + ' tacks inside the fabric edge');
+    if (method === 'trim' || finish !== 'satin') assert.ok(r(at[1], at[2])[1] < edge - 0.4, id + ' tacks inside the fabric edge');
     if (finish !== 'raw') { const [a, b] = r(p.objects[0].from, p.objects[0].to); assert.ok(a < edge - 1.5 && b > edge + 0.3, `${id} edge ${edge} covered ${a} to ${b}`); }
+  }
+});
+test('two applique layers in one thread: six blocks in the DST file', () => {
+  const c = convert(picture(600, 300, (x, y) => Math.hypot(x - 150, y - 150) < 110 ? R : Math.hypot(x - 450, y - 150) < 110 ? Y : W), 600, 300, 100), la = c.labels.map(label => ({ label, color: '#aa0000', set: { ...S.DEFAULTS, type: 'applique' } }));
+  const one = l => S.plan(c.grid, c.sh, [l]);
+  for (const p of [S.plan(c.grid, c.sh, la), S.join(la.map(l => ({ plan: one(l), dx: 0, dy: 0 })))]) {
+    assert.deepEqual(p.steps.map(q => [q.kind, !!q.same]), [['thread', false], ['fabric', false], ['trim', false], ['thread', true], ['fabric', false], ['trim', false]]); assert.equal(p.stats.colors, 1);
+    const f = D.write(p.cmds, 'x'), blocks = [0]; for (const q of D.read(f)) if (q.c === D.COLOR) blocks.push(0); else if (q.c === D.ST) blocks[blocks.length - 1]++;
+    assert.equal(blocks.length, 6); assert.ok(blocks.every(n => n > 50), blocks.join()); assert.match(Buffer.from(f.slice(0, 120)).toString('latin1'), /CO: *5\r/);
   }
 });
 test('applique fabric runs under sewn details but keeps open holes', () => {
@@ -239,8 +248,8 @@ test('a drawn line is sewn along itself, also where it crosses itself', () => {
 test('joined plans keep their places, stops and counts', () => {
   const mk = (color, set = {}) => { const c = sewn(20, 20, (x, y) => Math.hypot(x - 10, y - 10) < 8, {}); return S.plan(c.grid, c.sh, [{ label: c.sh.list[0].label, color, set: { ...S.DEFAULTS, ...set } }]); };
   const a = mk('#ff0000'), b = mk('#0000ff'), f = mk('#0000ff', { type: 'applique' }), j = S.join([{ plan: a, dx: -300, dy: 0 }, { plan: b, dx: 300, dy: 50 }, { plan: b, dx: 0, dy: 0 }, { plan: f, dx: 0, dy: 300 }]);
-  assert.equal(j.stats.stitches, a.stats.stitches + 2 * b.stats.stitches + f.stats.stitches); assert.equal(j.stats.colors, 2); assert.equal(count(j.cmds, D.COLOR), 1 + 2);
-  assert.deepEqual(j.steps.map(q => q.kind), ['thread', 'thread', 'fabric', 'trim']); for (const q of j.steps.slice(1)) assert.equal(j.cmds[q.at - 1].c, D.COLOR);
+  assert.equal(j.stats.stitches, a.stats.stitches + 2 * b.stats.stitches + f.stats.stitches); assert.equal(j.stats.colors, 2); assert.equal(count(j.cmds, D.COLOR), 1 + 3);
+  assert.deepEqual(j.steps.map(q => q.kind), ['thread', 'thread', 'thread', 'fabric', 'trim']); for (const q of j.steps.slice(1)) assert.equal(j.cmds[q.at - 1].c, D.COLOR);
   assert.ok(Math.abs(j.stats.box[0] + 380) < 6 && Math.abs(j.stats.box[2] - 380) < 6); assert.equal(j.pieces[0].dy, 300); assert.equal(j.objects.length, 4);
   const back = D.read(D.write(j.cmds, 'x')).filter(q => q.c === D.ST); assert.equal(back.length, j.stats.stitches);
   assert.equal(S.join([]).stats.stitches, 0);
