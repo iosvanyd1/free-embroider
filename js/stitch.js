@@ -461,7 +461,24 @@ function nearestFirst(loops, from) {
   return out;
 }
 
+/* A drawn line is sewn along the line itself, not along a centre worked out from its shape. Null: treat it as a shape. */
+function drawnLine(R, o) {
+  const p = o.line, half = o.lineWidth / 2, type = o.type === 'auto' ? (half <= 0.375 ? 'bean' : half <= 3.5 ? 'satin' : 'fill') : o.type;
+  if (!p || p.length < 2 || len(p) < 0.5) return null;
+  if (type === 'run' || type === 'bean' || type === 'center' || type === 'satin' && half < 0.4) return { type: type === 'run' ? 'run' : 'bean', groups: [bean(running(p, 2.2), o.passes || (type === 'run' ? 1 : 3))] };
+  if (type !== 'satin' || half > 6) return null;
+  if (o.cover === 2) o = { ...o, spacing: Math.min(o.spacing, Math.max(0.28, o.spacing * 0.85)) };
+  const look = Math.min(1.2, half * 0.8), g = [], back = p.slice().reverse();
+  const zig = (q, gap, k, pull) => satin(q, gap, () => half * k + pull, { look, half });
+  if (o.cover > 2) g.push(...zig(p, o.spacing * 2, 0.9, 0));
+  else if (o.underlay && half > (o.underlay > 1 ? 0.8 : 1.4)) g.push(...zig(p, [2.4, 1.8, 1.3][o.underlay - 1] || 1.3, 0.62, 0));
+  else g.push(...running(p, 2));
+  g.push(...zig(back, o.spacing * (half < 2 ? 0.88 : 1), 1, o.pull));
+  return { type, groups: [g] };
+}
+
 function stitchShape(R, o, from) {
+  const drawn = o.line && drawnLine(R, o); if (drawn) return drawn;
   if (o.cover === 2) o = { ...o, spacing: Math.min(o.spacing, Math.max(0.28, o.spacing * 0.85)) };
   let type = o.type === 'auto' ? autoType(R) : o.type; const groups = [];
   const add = p => { if (p && p.length) groups.push(...p); };
@@ -605,11 +622,14 @@ const LEAST_PIECE = 6; /* mm; narrower fabric cannot be held and cut cleanly */
 
 /* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop. override(shape) returns extra settings or null; {off:true} skips a shape.
    steps: what the person does, in order; every step after the first is one stop of the machine.
+   part: set when these layers are only some of the design's: {layers: all of them, before: labels sewn earlier}.
    pieces: applique fabric, {id, label, at: first command sewn on top of it, paths in mm, method, buried: shapes sewn too early}. */
-function plan(grid, sh, layers, override) {
+function plan(grid, sh, layers, override, part) {
+  const all = part ? part.layers : layers;
   const cmds = [], cx = grid.widthMm / 2, cy = grid.heightMm / 2, objects = [], layerAt = [];
-  const steps = [], pieces = [], done = new Set(), sewnLabels = new Set(layers.map(l => l.label)), setOf = (la, s) => ({ ...la.set, ...(override && override(s) || {}) });
-  const layerOf = new Map(layers.map(l => [l.label, l])), sewn = s => sewnLabels.has(s.label) && !setOf(layerOf.get(s.label), s).off; let small = 0, extra = 0;
+  const steps = [], pieces = [], done = new Set(), sewnLabels = new Set(all.map(l => l.label)), setOf = (la, s) => ({ ...la.set, ...(override && override(s) || {}) });
+  const layerOf = new Map(all.map(l => [l.label, l])), sewn = s => sewnLabels.has(s.label) && !setOf(layerOf.get(s.label), s).off; let small = 0, extra = 0;
+  if (part) for (const s of sh.list) if (part.before.includes(s.label) && sewn(s)) done.add(s.id);
   let pos = [cx, cy], first = true, thread = null, sewing = false, trims = 0;
   const put = (p, c) => { cmds.push({ x: Math.round((p[0] - cx) * 10), y: Math.round((p[1] - cy) * 10), c }); pos = p; };
   const sew = (p, tiny) => {
@@ -648,7 +668,7 @@ function plan(grid, sh, layers, override) {
     if (!todo.length) continue;
     if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; if (!la.color || la.color !== thread) { cmds.push({ x: 0, y: 0, c: COLOR }); steps.push({ kind: 'thread', label: la.label, at: cmds.length }); } }
     else steps.push({ kind: 'thread', label: la.label, at: 0 });
-    first = false; thread = la.color; layerAt.push({ label: la.label, at: cmds.length });
+    first = false; thread = la.color; layerAt.push({ label: la.label, at: cmds.length, color: la.color });
     const app = [];
     todo = todo.filter(q => {
       if (q.o.type !== 'applique') return true;
@@ -683,6 +703,24 @@ function plan(grid, sh, layers, override) {
   /* TRIM and COLOR carry the needle's position */
   let x = 0, y = 0; for (const c of cmds) { if (c.c === TRIM || c.c === COLOR) { c.x = x; c.y = y; } else { x = c.x; y = c.y; } }
   const st = stats(cmds, trims); st.colors -= extra;
+  return { cmds, objects, layerAt, steps, pieces, small, extra, cx, cy, stats: st };
+}
+
+/* Several plans sewn one after another as one design. parts: [{plan, dx, dy}], the offsets in whole 0.1 mm. */
+function join(parts) {
+  const cmds = [], objects = [], layerAt = [], steps = [], pieces = []; let small = 0, extra = 0, trims = 0, thread = null;
+  for (const { plan: p, dx, dy } of parts) {
+    small += p.small; if (!p.cmds.length) continue;
+    const l = cmds[cmds.length - 1], same = l && p.layerAt[0].color && p.layerAt[0].color === thread;
+    if (l) { cmds.push({ x: l.x, y: l.y, c: TRIM }); trims++; if (!same) cmds.push({ x: l.x, y: l.y, c: COLOR }); }
+    const n = cmds.length; for (const c of p.cmds) cmds.push({ x: c.x + dx, y: c.y + dy, c: c.c });
+    for (const o of p.objects) objects.push({ ...o, from: o.from + n, to: o.to + n });
+    for (const q of p.layerAt) layerAt.push({ ...q, at: q.at + n });
+    p.steps.forEach((q, i) => { if (i || !same) steps.push({ ...q, at: q.at + n }); });
+    for (const q of p.pieces) pieces.push({ ...q, at: q.at + n, dx, dy, cx: p.cx, cy: p.cy });
+    trims += p.stats.trims; extra += p.extra; thread = p.layerAt[p.layerAt.length - 1].color;
+  }
+  const st = stats(cmds, trims); st.colors -= extra;
   return { cmds, objects, layerAt, steps, pieces, small, stats: st };
 }
 
@@ -705,6 +743,6 @@ function stats(cmds, trims) {
     threadM: thread * 1.35 / 1000, dense: v.length ? v[Math.floor(v.length * 0.995)] : 0, hot: v.filter(n => n > 16).length, peak: v.length ? v[v.length - 1] : 0, cell };
 }
 
-const api = { plan, preset, THREADS, PRESETS, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
+const api = { plan, join, preset, THREADS, PRESETS, FABRICS, DEFAULTS, PATTERNS, region, graph, contours };
 if (typeof module === 'object') module.exports = api; else root.Stitch = api;
 })(typeof self !== 'undefined' ? self : this);

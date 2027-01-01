@@ -1,6 +1,6 @@
 # Free Embroider
 
-Turns PNG, JPG, WebP and SVG artwork into Tajima `.dst` files for embroidery machines such as the Poolin EOC05, EOC06 and EOC07. It runs in a browser. There is nothing to install and pictures never leave the computer.
+Turns PNG, JPG, WebP and SVG artwork into Tajima `.dst` files for embroidery machines such as the Poolin EOC05, EOC06 and EOC07. It runs in a browser. There is nothing to install and pictures never leave the computer. Text fonts are loaded from Google Fonts, so they need an internet connection.
 
 ## Use
 
@@ -18,6 +18,9 @@ Sew a test on scrap fabric first.
 - **Stitch types:** automatic, tatami fill (five patterns), satin column, contour fill, fill with satin edge, satin outline, running outline, triple outline, centre line. Set per colour, or click one shape to change only that shape.
 - **Appliqué:** sew a cut piece of fabric on instead of filling with stitches. The machine sews an outline, stops for the fabric, tacks it down, stops for trimming (or uses pieces cut beforehand), then sews a satin, zigzag, blanket or raw edge. Includes a real-size cutting pattern (PDF, with a mirrored copy) and the steps in plain words. The machine must stop at every colour change.
 - **Lines and coverage:** line thickness, line weight (one, three or five passes), standard, full or double coverage, and an edge line that keeps lettering sharp.
+- **Text:** add as many text layers as you like, in 20 fonts, with letter height, spacing, curve, turn and thread colour. Move and resize them in the hoop.
+- **Drawing:** draw by hand, or add lines, rectangles, circles, triangles, stars and hearts, and sew each with any suitable stitch type. A drawn line is sewn along itself. Layers can be sewn before or after the picture's colours, and the picture can be left out.
+- **Real size:** shows the hoop at its true size on the screen, with a ruler and a full-screen view. Common MacBooks are recognised by their usual display setting; any screen can be set by its size in inches or by matching a bank card.
 - **Settings:** angle, row spacing, stitch length, edge width, pull compensation, underlay, with starting values for six fabrics and for 30, 40 and 60 wt thread.
 - **Preview:** realistic thread, plain stitches, needle density, original artwork, jumps, needle points, and a stitch-out simulator.
 - **Checks:** hoop size, needle density, details too thin to sew, thread changes.
@@ -37,6 +40,8 @@ Sew a test on scrap fabric first.
 | `js/dst.js` | DST and ZIP writing |
 | `js/pattern.js` | cutting pattern PDF for appliqué |
 | `js/preview.js` | drawing stitches |
+| `js/items.js` | added text, lines and shapes |
+| `js/screen.js` | real size on the screen |
 | `js/app.js` | the interface |
 
 Run the tests with `npm test` (Node 20 or later).
