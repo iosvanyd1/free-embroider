@@ -82,7 +82,7 @@ function busy(progress) {
   working = progress; const t = working || openErr || buildErr;
   const b = $('busy'); b.textContent = ''; if (t) { const s = document.createElement('span'); s.textContent = t; b.append(s); } }
 
-const settings = label => ({ ...Stitch.preset(PRESETS[S.preset] ? S.preset : 'balanced', S.fabric, S.thread), angle: label % 2 ? 135 : 45, ...(S.layers[label] || {}).set });
+const settings = label => ({ ...Stitch.preset(PRESETS[S.preset] ? S.preset : 'balanced', S.fabric, S.thread), angle: label % 2 ? 135 : 45, ...(isItem(label) && itemOf(label)?.kind === 'text' ? { holes: 'keep' } : {}), ...(S.layers[label] || {}).set });
 const edited = () => Object.values(S.layers).some(q => Object.keys(q.set || {}).length) || S.shapes.some(q => Object.keys(q.set).some(k => k !== 'off'));
 const colorOf = l => (S.layers[l] || {}).color || (isItem(l) ? '#16264e' : hex(seg.colors[l]));
 /* fabric colour of an applique piece: its own, its colour's, or the artwork's */
@@ -509,6 +509,7 @@ function panel() {
   if (set.type === 'applique' && has('applique')) {
     pick('method', 'Fabric piece', [['trim', 'Trim in the hoop, after tacking'], ['precut', 'Cut first, using the pattern']]);
     pick('finish', 'Edge stitch', [['satin', 'Satin, covers the raw edge'], ['zigzag', 'Zigzag, open and light'], ['blanket', 'Blanket stitch, hand-sewn look'], ['raw', 'Raw edge, one bold line']]);
+    pick('holes', 'Holes in the shape', [['auto', 'Automatic, covers outlined drawings'], ['fill', 'Cover them, one outer line only'], ['keep', 'Keep them open']]);
     if (set.finish !== 'raw') slide('awidth', 'Edge width', 2, 6, 0.1, v => v.toFixed(1) + ' mm');
     rows.push(el('label', {}, 'Fabric colour, for the preview', el('input', { type: 'color', id: 'o-fab', value: set.fab || (item ? colorOf(sel.label) : hex(seg.colors[sel.label])), onchange: e => edit('fab', e.target.value) })));
     if (set.finish === 'satin') { slide('spacing', 'Row spacing (lower is denser)', 0.2, 1.5, 0.02, v => v.toFixed(2) + ' mm'); slide('pull', 'Pull compensation', 0, 0.8, 0.05, v => v.toFixed(2) + ' mm'); pick('underlay', 'Underlay', [[0, 'None'], [1, 'Light'], [2, 'Medium'], [3, 'Heavy']]); }
@@ -544,7 +545,7 @@ function panel() {
   if (grid && Math.max(art.w, art.h) < 250) say(true, null, `This picture is only ${art.w} × ${art.h} pixels, so small details and lettering will look rough. Use a larger one if you have it.`);
   if (P.objects.length > 350) say(true, null, `${P.objects.length} separate shapes. This looks like a photo or shaded picture; try fewer colours.`);
   if (s.colors > 8) say(true, null, `${s.colors} threads means ${s.colors - 1} thread changes by hand on a single-needle machine.`);
-  if (S.order.includes(seg.enclosed) && !isOn(seg.enclosed)) say(true, null, 'Background colour inside the design is left as bare fabric. Tick "Enclosed background" to stitch it.');
+  if (!P.pieces.length && S.order.includes(seg.enclosed) && !isOn(seg.enclosed)) say(true, null, 'Background colour inside the design is left as bare fabric. Tick "Enclosed background" to stitch it.');
   if (P.pieces.length) say(true, null, 'Appliqué needs the machine to stop at every colour change. Try it on scrap fabric first.');
   if (P.small) say(true, null, `${P.small} ${P.small === 1 ? 'shape is' : 'shapes are'} too small for fabric (under 6 mm) and will be stitched instead.`);
   for (const p of P.pieces) if (p.buried.length && !isItem(p.label)) { const under = [...new Set((isItem(p.label) ? [] : p.buried).map(id => threadName(colorOf(sh.list[id].label)).toLowerCase()))].join(' and '); say(true, '', `The ${threadName(colorOf(p.label)).toLowerCase()} fabric would cover the ${under} stitches. Move ${threadName(colorOf(p.label))} above ${under} in Thread colours.`); }

@@ -203,6 +203,19 @@ test('applique: outline, stop for fabric, tack, stop to trim, then cover the edg
     if (finish !== 'raw') { const [a, b] = r(p.objects[0].from, p.objects[0].to); assert.ok(a < edge - 1.5 && b > edge + 0.3, `${id} edge ${edge} covered ${a} to ${b}`); }
   }
 });
+test('applique of an outlined drawing: one loop around the outside, details stitched on top', () => {
+  const head = (x, y, g) => Math.hypot(x - 300, y - 360) < 170 - g || Math.hypot(x - 130, y - 160) < 100 - g || Math.hypot(x - 470, y - 160) < 100 - g;
+  const px = (t, eye) => picture(600, 600, (x, y) => head(x, y, 0) && !head(x, y, t) || eye && Math.hypot(x - 300, y - 360) < 40 ? [10, 10, 10] : W);
+  const go = (t, holes, eye) => convert(px(t, eye), 600, 600, 100, { type: 'applique', holes }).plan;
+  for (const t of [16, 34]) {
+    const p = go(t, 'auto'); assert.equal(p.pieces.length, 1); assert.equal(p.pieces[0].paths.length, 1, 'stroke ' + t); assert.equal(p.small, 0);
+    const a = p.cmds.slice(0, p.steps[1].at).filter(q => q.c === D.ST); let d = 0; for (let i = 1; i < a.length; i++) d += Math.hypot(a[i].x - a[i - 1].x, a[i].y - a[i - 1].y) / 10;
+    const r = p.pieces[0].paths[0]; let once = 0; for (let i = 1; i < r.length; i++) once += Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]);
+    assert.ok(d < once * 1.06, `sewn ${d} of ${once}`);
+  }
+  assert.ok(go(34, 'keep').pieces[0].paths.length > 1);
+  const e = go(34, 'auto', true); assert.equal(e.pieces.length, 1); assert.equal(e.objects.length, 2); assert.notEqual(e.objects[1].type, 'applique');
+});
 test('two applique layers in one thread: six blocks in the DST file', () => {
   const c = convert(picture(600, 300, (x, y) => Math.hypot(x - 150, y - 150) < 110 ? R : Math.hypot(x - 450, y - 150) < 110 ? Y : W), 600, 300, 100), la = c.labels.map(label => ({ label, color: '#aa0000', set: { ...S.DEFAULTS, type: 'applique' } }));
   const one = l => S.plan(c.grid, c.sh, [l]);

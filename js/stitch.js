@@ -28,27 +28,30 @@ function edt(m, w, h) {
   return out;
 }
 
-/* Close the holes that other sewn shapes sit in, so fabric can lie under them. Open holes stay. Returns the shapes on top. */
-function fillHoles(grid, sh, m, w, h, ox, oy, sewn) {
-  const seen = m.slice(), st = [0], over = new Set(); seen[0] = 1;
+/* Close the holes that other sewn shapes sit in, so fabric can lie under them. 
+   Open holes, where only bare fabric shows, go by holes: 'fill', 'keep' or 'auto', which fills an outlined drawing and keeps a ring or a letter O.
+   Returns over: the sewn shapes on top, and inner: those of them in open holes that were filled. */
+function fillHoles(grid, sh, m, w, h, ox, oy, sewn, holes) {
+  const seen = m.slice(), st = [0], over = new Set(), inner = new Set(), open = []; let own = 0, bare = 0; for (const v of m) own += v; seen[0] = 1;
   const flood = each => { while (st.length) { const i = st.pop(), x = i % w; each(i); for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < seen.length && !seen[j]) { seen[j] = 1; st.push(j); } } };
   flood(() => {});
   for (let s = 0; s < seen.length; s++) {
     if (seen[s]) continue;
     const px = [], ids = new Set(); let on = 0; seen[s] = 1; st.push(s);
     flood(i => { px.push(i); const id = sh.id[((i / w | 0) + oy) * grid.W + i % w + ox]; if (id >= 0 && sewn(sh.list[id])) { on++; ids.add(id); } });
-    if (on > px.length * 0.5) { for (const i of px) m[i] = 1; for (const id of ids) over.add(id); }
+    if (on > px.length * 0.5) { for (const i of px) m[i] = 1; for (const id of ids) over.add(id); } else { open.push([px, ids]); bare += px.length; }
   }
-  return over;
+  if (holes === 'fill' || holes === 'auto' && bare > own * 0.5) for (const [px, ids] of open) { for (const i of px) m[i] = 1; for (const id of ids) { over.add(id); inner.add(id); } }
+  return { over, inner };
 }
 
 /* One shape as a mask with its distance field. grow (mm) thickens or thins it on every side. */
-function region(grid, sh, s, grow, sewn) {
+function region(grid, sh, s, grow, sewn, holes) {
   const k = grid.ppm, g = (grow || 0) * k, pad = 2 + Math.ceil(Math.max(0, g));
   const w = s.x1 - s.x0 + 1 + 2 * pad, h = s.y1 - s.y0 + 1 + 2 * pad, m = new Uint8Array(w * h);
   for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++)
     if (sh.id[y * grid.W + x] === s.id) m[(y - s.y0 + pad) * w + x - s.x0 + pad] = 1;
-  const over = sewn ? fillHoles(grid, sh, m, w, h, s.x0 - pad, s.y0 - pad, sewn) : null;
+  const { over, inner } = sewn ? fillHoles(grid, sh, m, w, h, s.x0 - pad, s.y0 - pad, sewn, holes) : {};
   let dt = null, max = 0;
   if (g > 0) { const out = edt(m.map(v => 1 - v), w, h); for (let i = 0; i < m.length; i++) if (out[i] <= g) m[i] = 1; }
   if (g < 0) { /* never thin a stroke below about 0.7 mm */
@@ -62,7 +65,7 @@ function region(grid, sh, s, grow, sewn) {
     const X = Math.floor(x * k) - ox, Y = Math.floor(y * k) - oy;
     return X < 0 || Y < 0 || X >= w || Y >= h ? 0 : dt[Y * w + X] / k;
   };
-  return { m, dt, w, h, k, ox, oy, depth, over, half: max / k, area: n / (k * k), shape: s,
+  return { m, dt, w, h, k, ox, oy, depth, over, inner, half: max / k, area: n / (k * k), shape: s,
     mm: (X, Y) => [(X + ox + 0.5) / k, (Y + oy + 0.5) / k] };
 }
 
@@ -617,7 +620,7 @@ const THREADS = {
 };
 const preset = (id, fabric, thread) => { const b = FABRICS[fabric], k = (THREADS[thread] || THREADS[40]).k, f = { ...b, spacing: b.spacing * k, least: (b.least || 0) * k }; return { ...DEFAULTS, spacing: f.spacing, pull: f.pull, underlay: f.underlay, ...PRESETS[id].set(f) }; };
 const DEFAULTS = { type: 'auto', angle: 45, spacing: 0.4, length: 3.5, pattern: 'tatami', pull: 0.2, underlay: 1, border: 2, grow: 0, cover: 1, edge: 1,
-  method: 'trim', finish: 'satin', awidth: 3.5 }; /* these three: applique */
+  method: 'trim', finish: 'satin', awidth: 3.5, holes: 'auto' }; /* these four: applique */
 const LEAST_PIECE = 6; /* mm; narrower fabric cannot be held and cut cleanly */
 
 /* layers: [{label, set, color}] in sewing order; neighbours with the same thread colour sew without a stop, unless the next one starts an applique. override(shape) returns extra settings or null; {off:true} skips a shape.
@@ -670,10 +673,12 @@ function plan(grid, sh, layers, override, part) {
     const app = [];
     todo = todo.filter(q => {
       if (q.o.type !== 'applique') return true;
-      const R = region(grid, sh, q.s, q.o.grow, sewn); R.centre = [cx, cy];
+      const R = region(grid, sh, q.s, q.o.grow, sewn, q.o.holes); R.centre = [cx, cy];
       if (R.half * 2 < LEAST_PIECE) { q.o = { ...q.o, type: 'auto' }; small++; return true; }
       app.push({ ...q, R, a: applique(R, q.o) }); return false;
     });
+    /* details inside an outlined drawing are stitched on its fabric, not cut as fabric of their own */
+    for (let i = app.length - 1; i >= 0; i--) { const q = app[i]; if (app.some(p => p.R.inner.has(q.s.id)) && (override && override(q.s) || {}).type !== 'applique') { app.splice(i, 1); todo.push({ s: q.s, o: { ...q.o, type: 'auto' } }); } }
     const same = !first && !!la.color && la.color === thread, outline = app.length > 0;
     if (!first) { stop(); cmds.push({ x: 0, y: 0, c: TRIM }); trims++; }
     if (first || !same || outline) { /* an applique outline is a block of its own, also in the thread already on the machine */
