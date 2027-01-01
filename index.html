@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Free Embroider</title>
-<meta name="claude:search" content="An embroidery digitizer that turns PNG, JPG and SVG artwork into Tajima DST files for home embroidery machines. A person drops in a picture, picks the hoop, fabric, thread colours and stitch types, watches the stitch-out simulator, then downloads the file. It shows a fabric hoop on teal beside a settings panel. Also called a PNG to DST converter or auto-digitizing software.">
+<meta name="claude:search" content="An embroidery digitizer that turns PNG, JPG and SVG artwork into Tajima DST files for home embroidery machines. A person drops in a picture, adds text in many fonts, draws lines and shapes, picks the hoop, fabric, thread colours and stitch types, sees the hoop at real size, then downloads the file. It shows a fabric hoop on teal beside a settings panel. Also called a PNG to DST converter or auto-digitizing software.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -19,8 +19,20 @@
 </header>
 <main>
   <section id="stage" aria-label="Embroidery preview">
+    <div id="tools" role="toolbar" aria-label="Add to the design">
+      <button data-tool="select" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l12 10-6 1 3 6-2.5 1-3-6L6 19z"/></svg>Select</button>
+      <button id="addText"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></svg>Add text</button>
+      <button data-tool="free" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></svg>Draw</button>
+      <button data-tool="line" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4"/></svg>Line</button>
+      <button data-tool="rect" aria-pressed="false" title="Rectangle" aria-label="Rectangle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/></svg></button>
+      <button data-tool="oval" aria-pressed="false" title="Circle" aria-label="Circle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 100 16 8 8 0 000-16z"/></svg></button>
+      <button data-tool="tri" aria-pressed="false" title="Triangle" aria-label="Triangle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/></svg></button>
+      <button data-tool="star" aria-pressed="false" title="Star" aria-label="Star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 6 6.3.6-4.8 4.3 1.4 6.3L12 17l-5.6 3.2 1.4-6.3L3 9.6 9.3 9z"/></svg></button>
+      <button data-tool="heart" aria-pressed="false" title="Heart" aria-label="Heart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20C6 15.5 3 12.5 3 9a4.5 4.5 0 019-1.5A4.5 4.5 0 0121 9c0 3.5-3 6.5-9 11z"/></svg></button>
+      <span id="hint" role="status"></span>
+    </div>
     <div id="pane">
-    <canvas id="view" tabindex="0" aria-label="Preview. Click a shape to change its stitches. Drag to move, scroll to zoom."></canvas>
+    <canvas id="view" tabindex="0" aria-label="Preview. Click a shape to change its stitches. Drag to move, scroll to zoom. Arrow keys move a selected text or drawing, Delete removes it."></canvas>
     <div id="modes" class="seg" role="group" aria-label="Preview mode">
       <button data-mode="real" aria-pressed="true">Realistic</button>
       <button data-mode="line" aria-pressed="false">Stitches</button>
@@ -33,7 +45,9 @@
       <label><input type="checkbox" id="showNeedle"> Needle points</label>
     </div>
     <div id="key" hidden>Needle holes per mm² <span><i style="background:#2b6fd6"></i>1–2</span><span><i style="background:#27a7a0"></i>4</span><span><i style="background:#5fb52c"></i>6</span><span><i style="background:#f0c419"></i>9</span><span><i style="background:#f07a13"></i>16</span><span><i style="background:#cf1717"></i>too dense</span></div>
-    <div id="zoom" class="seg"><button id="zout" aria-label="Zoom out">−</button><button id="zfit">Fit</button><button id="zin" aria-label="Zoom in">+</button></div>
+    <div id="zoom" class="seg"><button id="zout" aria-label="Zoom out">−</button><button id="zfit" title="Show the whole hoop">Fit</button><button id="zreal" aria-pressed="false" title="Show the hoop at its true size on this screen">Real size</button><button id="zin" aria-label="Zoom in">+</button></div>
+    <div id="realbar" hidden><span id="realText"></span><button id="check">Check the size</button></div>
+    <button id="big">Full screen</button>
     <p id="busy" role="status"></p>
     <div id="drop" hidden>Drop your picture here</div>
     </div>
@@ -46,7 +60,34 @@
       <div id="track"><div id="bands"></div><input id="scrub" type="range" min="0" max="1" value="1" aria-label="Stitch-out position"></div>
     </div>
   </section>
-  <aside>
+  <aside id="aside">
+    <section id="item" hidden>
+      <h2 id="itemName"></h2>
+      <div id="textOpts">
+        <label for="itext">Text<textarea id="itext" rows="2" maxlength="300" spellcheck="false"></textarea></label>
+        <div id="fonts" role="group" aria-label="Font"></div>
+        <label for="icurve"><span class="val">Curve <b id="icurveV"></b></span><input id="icurve" type="range" min="-300" max="300" step="5"></label>
+        <label for="igap"><span class="val">Letter spacing <b id="igapV"></b></span><input id="igap" type="range" min="-2" max="10" step="0.1"></label>
+        <label for="ilead" id="leadRow"><span class="val">Line spacing <b id="ileadV"></b></span><input id="ilead" type="range" min="0.6" max="2" step="0.05"></label>
+        <div id="alignRow"><div id="ialign" class="seg" role="group" aria-label="Align lines"><button data-a="left">Left</button><button data-a="center">Centre</button><button data-a="right">Right</button></div></div>
+      </div>
+      <div id="lineOpts">
+        <label for="ithick" id="thickRow"><span class="val">Line width <b id="ithickV"></b></span><input id="ithick" type="range" min="0.5" max="10" step="0.1"></label>
+        <label for="iclosed" id="closedRow" class="tick"><input id="iclosed" type="checkbox"> Close the line and fill the inside</label>
+      </div>
+      <div class="colour"><label for="icol">Colour<input id="icol" type="color"></label><div id="swatches" role="group" aria-label="Thread colours"></div></div>
+      <div class="four">
+        <label for="isize">Letter height<input id="isize" type="number" step="any" inputmode="decimal"></label>
+        <label for="iw"><span id="iwName">Width</span><input id="iw" type="number" step="any" inputmode="decimal"></label>
+        <label for="ih">Height<input id="ih" type="number" step="any" inputmode="decimal"></label>
+        <label for="ix">Across<input id="ix" type="number" step="any"></label>
+        <label for="iy">Down<input id="iy" type="number" step="any"></label>
+      </div>
+      <p id="isizeNote" class="note"></p>
+      <label for="irot"><span class="val">Turn <b id="irotV"></b></span><input id="irot" type="range" min="-180" max="180" step="1"></label>
+      <div class="btns"><button id="icopy">Duplicate</button><button id="imid">Centre in hoop</button><button id="idel">Delete</button><button id="idone">Done</button></div>
+      <p class="note">Drag it in the hoop to move it. Corners resize, the round handle turns.</p>
+    </section>
     <section>
       <h2>Preset</h2>
       <div id="presets" role="group" aria-label="Preset"></div>
@@ -56,12 +97,17 @@
     <section>
       <h2>Size and hoop</h2>
       <label class="row" for="hoop">Machine and hoop <select id="hoop"></select></label>
-      <div class="three">
+      <div id="picSize">
+      <div class="four">
         <label for="width">Width<input id="width" type="number" min="5" step="1" inputmode="decimal"></label>
         <label for="height">Height<input id="height" type="number" min="5" step="1" inputmode="decimal"></label>
-        <label for="unit">Unit<select id="unit"><option value="mm">mm</option><option value="in">inch</option></select></label>
+        <label for="picx">Across<input id="picx" type="number" step="any"></label>
+        <label for="picy">Down<input id="picy" type="number" step="any"></label>
       </div>
-      <button id="fit">Fit to hoop</button>
+      <div class="btns"><button id="fit">Fit to hoop</button><button id="movepic" aria-pressed="false">Move the picture</button></div>
+      </div>
+      <div class="btns"><button id="noart">Remove the picture</button></div>
+      <label for="unit" id="unitRow">Unit<select id="unit"><option value="mm">mm</option><option value="in">inch</option></select></label>
     </section>
     <section>
       <h2>Fabric and thread</h2>
@@ -71,9 +117,9 @@
       <label for="thread">Thread weight<select id="thread"></select></label>
       <p id="threadNote" class="note"></p>
     </section>
-    <section>
-      <h2>Thread colours</h2>
-      <div class="two">
+    <section id="colours">
+      <h2>Thread colours and layers</h2>
+      <div class="two" id="colourRow">
         <label for="ncol">How many<select id="ncol"></select></label>
         <label for="bg">Background<select id="bg"><option value="auto">Remove</option><option value="keep">Stitch it</option></select></label>
       </div>
@@ -101,12 +147,23 @@
     </section>
   </aside>
 </main>
+<dialog id="cal" aria-labelledby="calTitle">
+  <h2 id="calTitle">Set the real size for this screen</h2>
+  <p>A browser cannot measure the screen, so tell it once. Use 100% browser zoom.</p>
+  <label for="calInch">Screen size, corner to corner, in inches<input id="calInch" type="number" min="4" max="120" step="0.1" inputmode="decimal"></label>
+  <p>To be exact, hold a bank card on the outline and move the slider until both are the same size.</p>
+  <div id="card">Bank card</div>
+  <div class="cardRow"><button id="calLess" aria-label="Smaller">−</button><input id="calRange" type="range" min="1.5" max="12" step="0.01" aria-label="Card outline size"><button id="calMore" aria-label="Larger">+</button></div>
+  <div class="btns"><button id="calDone" class="main">Use this size</button><button id="calCancel">Cancel</button></div>
+</dialog>
 <div id="tip" role="tooltip" hidden></div>
 <script src="js/trace.js"></script>
 <script src="js/dst.js"></script>
 <script src="js/stitch.js"></script>
 <script src="js/pattern.js"></script>
 <script src="js/preview.js"></script>
+<script src="js/items.js"></script>
+<script src="js/screen.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
